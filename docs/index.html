@@ -2,24 +2,38 @@
 <html lang="zh-HK">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <!-- 已移除 maximum-scale=1 與 user-scalable=no：它們會禁止使用者縮放，對視障/長者不友善；viewport-fit=cover 保留以支援瀏覽器凹口 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="香港單車梯隊 Wattbike 測試管理系統：雙機型自動配阻、多機台同步倒數，資料儲存於 Google 試算表。" />
   <meta name="theme-color" content="#0f2a5c" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Wattbike測試" />
+  <!-- 提早建立到 Apps Script 的連線（Apps Script 會重新導向到 googleusercontent.com），縮短首次 API 呼叫等待時間 -->
+  <link rel="preconnect" href="https://script.google.com" crossorigin />
+  <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" href="./icons/favicon-64.png" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <title>香港單車梯隊 Wattbike 測試管理系統</title>
   <link rel="stylesheet" href="./styles.css" />
+  <style>
+    /* 僅供輔助功能使用的小型樣式，不影響 styles.css */
+    .skip-link{position:absolute;left:-999px;top:0;background:#0f2a5c;color:#fff;padding:8px 14px;z-index:1000;border-radius:0 0 8px 0}
+    .skip-link:focus{left:0}
+    .noscript-msg{padding:24px;text-align:center;font-family:sans-serif}
+  </style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">跳至主要內容</a>
+  <noscript><div class="noscript-msg">本系統需要啟用 JavaScript 才能使用，請在瀏覽器設定中開啟後重新載入。</div></noscript>
+
   <!-- Formal Split-Panel Login View -->
   <div id="login-screen" class="kt-login">
     <div class="kt-brand">
       <div class="kt-logo">
-        <div class="kt-mark">WB</div>
+        <div class="kt-mark" aria-hidden="true">WB</div>
         <span>HK CYCLING SQUAD</span>
       </div>
       <div>
@@ -32,16 +46,15 @@
     <div class="kt-panel">
       <div class="kt-card">
         <div class="kt-mbrand">
-          <div class="kt-mark">WB</div>
+          <div class="kt-mark" aria-hidden="true">WB</div>
           <span>HK CYCLING SQUAD</span>
         </div>
         <h2>系統登入</h2>
         <p class="subtitle">請使用教練或管理員帳號登入測試日工作台</p>
 
         <div id="gas-url-panel" class="alert alert-info hidden" style="margin-bottom:14px;">
-          <div style="margin-bottom:6px;">尚未設定 Google Apps Script 連線網址：</div>
           <div class="row-wrap">
-            <input id="gas-url-input" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" style="font-size:13px; padding:8px;" />
+            <input id="gas-url-input" class="input" type="url" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Google Apps Script 連線網址" placeholder="https://script.google.com/macros/s/.../exec" style="font-size:13px; padding:8px;" />
             <button id="save-gas-url-btn" type="button" class="btn btn-primary btn-sm" style="width:100%;">儲存連線網址</button>
           </div>
         </div>
@@ -49,7 +62,7 @@
         <form id="login-form" class="stack-md">
           <label class="field">
             <span>帳號</span>
-            <input id="login-username" type="text" autocomplete="username" placeholder="請輸入使用者帳號" required />
+            <input id="login-username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="30" placeholder="請輸入使用者帳號" required />
           </label>
           <label class="field">
             <span>密碼</span>
@@ -59,7 +72,7 @@
             <input id="login-remember" type="checkbox" checked />
             <span>保持登入狀態（30 日內免重複登入）</span>
           </label>
-          <div id="login-error" class="alert alert-error hidden"></div>
+          <div id="login-error" class="alert alert-error hidden" role="alert"></div>
           <button type="submit" class="btn btn-primary btn-lg">登入系統</button>
         </form>
 
@@ -74,11 +87,11 @@
   <div id="app-shell" class="app-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <div class="logo-mark">WB</div>
+        <div class="logo-mark" aria-hidden="true">WB</div>
         <div>
           <div class="app-title">香港單車梯隊 Wattbike 測試系統</div>
           <div class="session-picker-wrap">
-            <select id="session-select" class="session-select"></select>
+            <select id="session-select" class="session-select" aria-label="選擇測試場次"></select>
             <span id="protocol-lock-badge" class="badge badge-lock">🔒 既定程序已鎖定</span>
           </div>
         </div>
@@ -97,12 +110,12 @@
       </div>
     </header>
 
-    <div id="default-pw-banner" class="security-banner hidden">
+    <div id="default-pw-banner" class="security-banner hidden" role="status">
       <span>⚠ 目前帳號仍使用初始預設密碼，請立即修改密碼以保護運動員資料安全。</span>
       <button id="banner-change-pw-btn" type="button" class="btn btn-warn btn-sm">立即更改密碼</button>
     </div>
 
-    <nav class="tabbar" id="main-tabs">
+    <nav class="tabbar" id="main-tabs" aria-label="主要功能分頁">
       <button class="tab-btn active" data-tab="dashboard">進度總覽</button>
       <button class="tab-btn" data-tab="station-a">度高・坐高</button>
       <button class="tab-btn" data-tab="station-b">磅重・配阻</button>
@@ -115,12 +128,12 @@
   </div>
 
   <!-- Toast & Modal -->
-  <div id="toast-container" class="toast-container"></div>
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
   <div id="modal-backdrop" class="modal-backdrop hidden">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-header">
         <h3 id="modal-title">標題</h3>
-        <button id="modal-close" type="button" class="btn btn-ghost btn-sm">✕</button>
+        <button id="modal-close" type="button" class="btn btn-ghost btn-sm" aria-label="關閉視窗">✕</button>
       </div>
       <div id="modal-body" class="modal-body"></div>
     </div>
