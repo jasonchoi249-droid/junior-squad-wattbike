@@ -50,7 +50,7 @@
           <span>HK CYCLING SQUAD</span>
         </div>
         <h2>系統登入</h2>
-        <p class="subtitle">請使用教練或管理員帳號登入測試日工作台</p>
+        <p class="subtitle">管理員請輸入 <code>admin</code>；教練直接輸入姓名（例：<code>Coach Chan</code>）及教練密碼</p>
 
         <div id="gas-url-panel" class="alert alert-info hidden" style="margin-bottom:14px;">
           <div class="row-wrap">
@@ -61,8 +61,8 @@
 
         <form id="login-form" class="stack-md">
           <label class="field">
-            <span>帳號</span>
-            <input id="login-username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="30" placeholder="請輸入使用者帳號" required />
+            <span>帳號 / 教練名稱</span>
+            <input id="login-username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" placeholder="輸入 admin 或教練名稱（例：Coach Chan）" required />
           </label>
           <label class="field">
             <span>密碼</span>
@@ -139,6 +139,8 @@
     </div>
   </div>
 
+  <script src="./vendor/xlsx.full.min.js"></script>
+  <script src="./excel_parser.js"></script>
   <script src="./config.js"></script>
   <script src="./app.js"></script>
   <script>

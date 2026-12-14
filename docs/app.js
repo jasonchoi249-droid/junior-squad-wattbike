@@ -211,9 +211,13 @@ function logout() {
 async function enterApp() {
   document.getElementById("login-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
+  const isAdmin = state.user.role === "admin";
   document.getElementById("user-display-name").textContent = state.user.display_name;
-  document.getElementById("user-role-badge").textContent = state.user.role === "admin" ? "行政管理員" : "教練/工作人員";
-  document.getElementById("default-pw-banner").classList.toggle("hidden", !(SHOW_DEFAULT_PW_BANNER && state.user.using_default_password));
+  document.getElementById("user-role-badge").textContent = isAdmin ? "管理員" : "教練";
+  document.getElementById("change-pw-btn").classList.toggle("hidden", !isAdmin);
+  document.getElementById("admin-tab-btn").classList.toggle("hidden", !isAdmin);
+  document.getElementById("default-pw-banner").classList.add("hidden");
+  if (!isAdmin && state.activeTab === "admin") state.activeTab = "dashboard";
 
   await loadSessions();
   await loadBoard();
@@ -354,13 +358,13 @@ function renderDashboard(container) {
           <div class="progress-track" style="margin:8px 0 4px;"><div class="progress-fill" style="width:${bPct}%;"></div></div>
           ${members.map((a) => `
             <div class="ath-line">
-              <div class="who"><b>${esc(a.squad_code)} ${esc(a.name)}</b> <small style="color:#64748b;">${esc(a.gender)} · ${esc(a.squad_group)}</small></div>
+              <div class="who"><b>#${esc(a.squad_code)} ${esc(a.name)}</b>${a.english_name ? ` <small style="color:#475569;">${esc(a.english_name)}</small>` : ""} <small style="color:#64748b;">${esc(a.gender)} · ${esc(a.squad_group)}</small></div>
               <div class="meta">${athleteProgressMeta(a)}</div>
               <div class="act">
                 <span class="status-chip st-${esc(a.flow_status)}">${STATUS_LABELS[a.flow_status] || a.flow_status}</span>
-                ${["scheduled", "height_done", "weight_done", "room_ready"].includes(a.flow_status)
+                ${state.user?.role === "admin" && ["scheduled", "height_done", "weight_done", "room_ready"].includes(a.flow_status)
                   ? `<button type="button" class="btn btn-outline btn-sm" data-mark-dns="${a.athlete_id}">缺席</button>`
-                  : a.flow_status === "dns"
+                  : state.user?.role === "admin" && a.flow_status === "dns"
                     ? `<button type="button" class="btn btn-outline btn-sm" data-undo-dns="${a.athlete_id}:${restoreStatusFor(a)}">取消缺席</button>`
                     : ""}
               </div>
@@ -585,20 +589,23 @@ function renderStationB(container) {
           </form>
 
           <div class="stack-sm">
-            <div style="font-weight:700; font-size:14px;">自動配對建議設定（已同步至測試室平板）：</div>
+            <div style="font-weight:700; font-size:14px;">自動配對建議設定（依體重四捨五入至整數 kg${matrix.rounded_weight_kg != null ? `：${sel.weight_kg} → <b>${matrix.rounded_weight_kg} kg</b>` : ""}）：</div>
             ${["Pro", "Trainer"].map((model) => `
               <div class="res-box ${model === "Pro" ? "res-box-pro" : "res-box-trainer"}">
                 <div class="row-between">
                   <b>Wattbike ${model}</b>
-                  <small>${hasWeight ? `${sel.gender} · ${sel.weight_kg} kg` : "輸入體重後顯示"}</small>
+                  <small>${hasWeight ? `${sel.gender} · 四捨五入 ${matrix.rounded_weight_kg} kg` : "輸入體重後顯示"}</small>
                 </div>
-                <div class="res-grid">
-                  ${["10s", "1min", "5min"].map((sk) => {
-                    const rule = matrix[model]?.[sk];
+                <div class="res-grid" style="grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));">
+                  ${(state.board.stages || []).map((st) => {
+                    const rule = matrix[model]?.[st.stage_key];
+                    let valTxt = "-";
+                    if (rule?.mode === "free") valTxt = "自選阻力";
+                    else if (rule && rule.air_brake != null) valTxt = `風 ${rule.air_brake} / 阻 ${rule.magnet_brake}`;
                     return `
                       <div class="res-pill">
-                        <div class="lbl">${sk}</div>
-                        <div class="num">${rule ? `風 ${rule.air_brake} / 阻 ${rule.magnet_brake}` : "-"}</div>
+                        <div class="lbl">${esc(st.stage_name)}${rule?.mode === "table+1" ? " (+1)" : ""}</div>
+                        <div class="num" style="font-size:15px;">${valTxt}</div>
                       </div>
                     `;
                   }).join("")}
@@ -734,10 +741,13 @@ function renderBikeCard(bike, stagesMeta, assignable) {
   const stMeta = stagesMeta.find((s) => Number(s.stage_order) === activeOrder) || stagesMeta[0];
   const sr = occ.stage_results.find((s) => Number(s.stage_order) === activeOrder) || occ.stage_results[0];
 
-  const recRes = occ.resistance_matrix?.[occ.bike_model]?.[stMeta.rule_stage_key] || {};
+  const recRes = occ.resistance_matrix?.[occ.bike_model]?.[stMeta.stage_key] || {};
+  const isFreeRes = recRes.mode === "free" || stMeta.resistance_rule === "free";
   const displayAir = sr?.air_brake ?? recRes.air_brake ?? "-";
   const displayMag = sr?.magnet_brake ?? recRes.magnet_brake ?? "-";
   const lockedByOther = occ.lock_active && occ.active_coach_id && occ.active_coach_id !== state.user.id;
+  const lockedCompleted = occ.exec_status === "completed" && state.user.role !== "admin";
+  const readOnly = lockedByOther || lockedCompleted;
   const isResting = sr?.rest_started_at != null;
   const restRem = sr?.rest_ends_at ? secondsUntil(sr.rest_ends_at) : 0;
   const hasRestPhase = Number(stMeta.rest_after_sec) > 0;
@@ -772,8 +782,8 @@ function renderBikeCard(bike, stagesMeta, assignable) {
             <div class="setup-val">${occ.weight_kg ?? "未磅重"} kg</div>
           </div>
           <div>
-            <div style="font-size:11px; color:#475569; font-weight:700;">${esc(occ.bike_model)} · ${esc(stMeta.stage_name)} 建議設定</div>
-            <div class="setup-val">風門 ${displayAir} ／ 阻力 ${displayMag}</div>
+            <div style="font-size:11px; color:#475569; font-weight:700;">${esc(occ.bike_model)} · ${esc(stMeta.stage_name)} 建議設定${recRes.mode === "table+1" ? " (左表+1)" : ""}</div>
+            <div class="setup-val">${isFreeRes ? `自選阻力${stMeta.cadence_note ? " · " + esc(stMeta.cadence_note) : ""}` : `風門 ${displayAir} ／ 阻力 ${displayMag}`}</div>
           </div>
         </div>
 
@@ -832,10 +842,10 @@ function renderBikeCard(bike, stagesMeta, assignable) {
               `}
             </div>
             <div class="row-wrap">
-              <button type="submit" class="btn btn-primary" style="flex:1;" ${lockedByOther ? "disabled" : ""}>
-                ${sr.stage_status === "completed" ? "更新已儲存成績" : activeOrder === 4 ? "儲存並完成全部測試" : "儲存本段成績"}
+              <button type="submit" class="btn btn-primary" style="flex:1;" ${readOnly ? "disabled" : ""}>
+                ${lockedCompleted ? "已完成並鎖定 (僅管理員可改)" : sr.stage_status === "completed" ? "更新本段成績" : activeOrder === stagesMeta.length ? "儲存並完成全部測試" : "儲存本段成績"}
               </button>
-              ${sr.stage_status === "completed" && activeOrder < 4 ? `<button type="button" class="btn btn-outline" data-pick-stage="${esc(execId)}:${activeOrder + 1}">前往下一段 →</button>` : ""}
+              ${sr.stage_status === "completed" && activeOrder < stagesMeta.length ? `<button type="button" class="btn btn-outline" data-pick-stage="${esc(execId)}:${activeOrder + 1}">前往下一段 →</button>` : ""}
             </div>
           </form>
         `}
@@ -1103,156 +1113,585 @@ async function openAthleteHistoryModal(athleteId) {
   showModal(`${a.squad_code} ${a.name} — 歷史檔案`, html);
 }
 
-// ---------------- Tab 6: Admin ----------------
+// ---------------- Tab 6: Admin Center (V3.0 Full Management) ----------------
 async function renderAdminTab(container) {
   const isAdmin = state.user.role === "admin";
+  if (!isAdmin) {
+    container.innerHTML = `<div class="card"><div class="alert alert-warn">目前以教練身分（${esc(state.user.display_name)}）登入，管理功能僅限管理員（Admin）存取。</div></div>`;
+    return;
+  }
+
+  const sess = state.board?.session;
+  const athletes = state.board?.athletes || [];
+
   container.innerHTML = `
     <div class="grid-2">
+      <!-- 1. Excel Athlete Import -> New Testing Session -->
       <div class="card stack-md">
-        <h3 style="margin:0;">匯出成績與 Google Sheets 管理</h3>
-        <p style="margin:0; font-size:13px; color:#475569;">所有測試名單、阻力規則及成績均直接儲存在你的 Google 試算表內（可直接於 Google Sheets 編輯 <code>Athletes</code> 與 <code>ResistanceRules</code> 分頁，或下載本場次 CSV）。</p>
-        <div class="row-wrap">
-          <button type="button" class="btn btn-primary" id="admin-export-csv">匯出本場次成績 CSV</button>
-          <button type="button" class="btn btn-outline" id="admin-edit-gas">設定 Google Sheets API 網址</button>
+        <h3 style="margin:0;">1. 匯入運動員 Excel 建立新測試場次</h3>
+        <p style="margin:0; font-size:13px; color:#475569;">支援 <code>Template.xlsx</code>（欄位：Test Time / Group / Test ID / Chinese Name / English Name / Gender / DOB）。匯入前可預覽、修改、新增或刪除運動員，不會覆蓋任何歷史場次。</p>
+        <div class="grid-2">
+          <label class="field"><span>新場次日期</span><input id="imp-sess-date" type="date" value="${new Date().toISOString().slice(0, 10)}" /></label>
+          <label class="field"><span>單車機台數</span><input id="imp-sess-bikes" type="number" value="6" min="1" max="12" /></label>
         </div>
-        ${isAdmin ? `
-          <hr style="border:none; border-top:1px solid #e2e8f0; width:100%;" />
-          <h3 style="margin:0;">建立新測試日場次</h3>
-          <form id="new-session-form" class="stack-sm">
-            <div class="grid-2">
-              <label class="field"><span>測試日期</span><input type="date" name="session_date" value="${new Date().toISOString().slice(0, 10)}" required /></label>
-              <label class="field"><span>單車機台數目</span><input type="number" name="bike_count" value="6" min="1" max="12" required /></label>
-            </div>
-            <label class="field"><span>場次名稱</span><input type="text" name="title" placeholder="例如：2027 新年梯隊測試" required /></label>
-            <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start;">建立場次</button>
-          </form>
-        ` : ""}
+        <label class="field"><span>新場次名稱</span><input id="imp-sess-title" type="text" value="Junior Squad Wattbike Testing" /></label>
+        <label class="field">
+          <span>選擇運動員名單檔案 (.xlsx / .csv)</span>
+          <input id="imp-athletes-file" type="file" accept=".xlsx,.xls,.csv" />
+        </label>
+        <div class="row-wrap">
+          <button type="button" class="btn btn-primary" id="preview-athletes-btn">預覽並匯入運動員 (Template.xlsx)</button>
+          <button type="button" class="btn btn-outline btn-sm" id="dl-tpl-athletes-btn">下載 Template.xlsx 範本</button>
+        </div>
       </div>
 
-      ${isAdmin ? `
-        <div class="card stack-md">
-          <div class="row-between">
-            <h3 style="margin:0;">教練 / 工作人員帳號管理</h3>
-            <button type="button" class="btn btn-primary btn-sm" id="add-user-btn">+ 新增帳號</button>
-          </div>
-          <div id="users-manage-list" style="max-height:260px; overflow-y:auto;">載入中...</div>
+      <!-- 2. Wattbike Resistance Settings Excel Import (No Inline Editing) -->
+      <div class="card stack-md">
+        <h3 style="margin:0;">2. Wattbike 阻力設定匯入 (僅限 Excel 匯入)</h3>
+        <p style="margin:0; font-size:13px; color:#475569;">支援官方 <code>Wattbike 建議阻力設定.xlsx</code>（體重先四捨五入至整數 kg；10秒(2) 自動為左表+1；5 分鐘自選阻力）。為確保準確性，不可於系統內直接改數值，如需更改請修改原 Excel 後重新匯入。</p>
+        <label class="field">
+          <span>套用目標</span>
+          <select id="imp-res-target">
+            <option value="${state.currentSessionId || 0}">僅套用至目前場次 (${esc(sess?.title || "目前場次")})</option>
+            <option value="0">更新為系統預設阻力表 (供未來新場次沿用)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>選擇阻力設定 Excel (.xlsx / .csv)</span>
+          <input id="imp-res-file" type="file" accept=".xlsx,.xls,.csv" />
+        </label>
+        <div class="row-wrap">
+          <button type="button" class="btn btn-primary" id="preview-res-btn">預覽並匯入阻力設定</button>
+          <button type="button" class="btn btn-outline btn-sm" id="view-res-readonly-btn">檢視現行阻力表</button>
+          <button type="button" class="btn btn-outline btn-sm" id="dl-tpl-res-btn">下載阻力表範本 (.xlsx)</button>
         </div>
-      ` : `<div class="card"><div class="alert alert-warn">目前帳號為「教練/工作人員」，如需管理帳號或建立場次請以 admin 登入。</div></div>`}
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:14px;">
+      <!-- 3. Test Protocol Management + Direct Excel Import -->
+      <div class="card stack-md">
+        <div class="row-between">
+          <h3 style="margin:0;">3. 匯入及管理 Test Protocol</h3>
+          <button type="button" class="btn btn-outline btn-sm" id="open-protocol-btn">手動編輯 / 調整順序</button>
+        </div>
+        <p style="margin:0; font-size:13px; color:#475569;">可直接上傳 Test Protocol Excel 預覽並套用至本場次或系統預設程序（不影響歷史場次）。</p>
+        <label class="field">
+          <span>選擇 Test Protocol Excel (.xlsx / .csv)</span>
+          <input id="imp-proto-file" type="file" accept=".xlsx,.xls,.csv" />
+        </label>
+        <div class="row-wrap">
+          <button type="button" class="btn btn-primary" id="preview-proto-btn">預覽並匯入 Test Protocol</button>
+          <button type="button" class="btn btn-outline btn-sm" id="dl-tpl-proto-btn">下載 Protocol 範本 (.xlsx)</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>順序</th><th>項目名稱</th><th>測試時間</th><th>休息倒數</th><th>阻力規則</th></tr></thead>
+            <tbody>
+              ${(state.board?.stages || []).map((st) => `
+                <tr>
+                  <td>${st.stage_order}</td>
+                  <td><b>${esc(st.stage_name)}</b></td>
+                  <td>${st.work_duration_sec}s</td>
+                  <td>${st.rest_after_sec}s</td>
+                  <td>${st.resistance_rule === "table+1" ? "左表 +1" : st.resistance_rule === "free" ? "自選阻力" : "左表"}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 4. Security, Export & Audit -->
+      <div class="card stack-md">
+        <h3 style="margin:0;">4. 權限密碼、匯出與稽核</h3>
+        <div class="row-wrap">
+          <button type="button" class="btn btn-primary btn-sm" id="admin-export-csv">匯出本場次 CSV</button>
+          <button type="button" class="btn btn-outline btn-sm" id="admin-change-pw-btn">更改 Admin 密碼</button>
+          <button type="button" class="btn btn-outline btn-sm" id="admin-coach-pw-btn">更改 Coach 共用密碼</button>
+          <button type="button" class="btn btn-outline btn-sm" id="admin-audit-btn">查看操作稽核紀錄</button>
+        </div>
+        <hr style="border:none; border-top:1px solid #e2e8f0; width:100%;" />
+        <div class="row-between">
+          <h3 style="margin:0;">快速建立空白新場次</h3>
+          <button type="button" class="btn btn-outline btn-sm" id="quick-new-sess-btn">+ 建立空白場次</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. In-Session Athlete List Management -->
+    <div class="card stack-md" style="margin-top:14px;">
+      <div class="row-between">
+        <h3 style="margin:0;">5. 本場次運動員名單管理 (${esc(sess?.title || "")} · 共 ${athletes.length} 人)</h3>
+        <button type="button" class="btn btn-primary btn-sm" id="add-sess-ath-btn">+ 新增運動員至本場次</button>
+      </div>
+      <div class="table-wrap" style="max-height:360px; overflow-y:auto;">
+        <table>
+          <thead><tr><th>Test ID</th><th>時間</th><th>組別</th><th>中文姓名</th><th>英文姓名</th><th>性別</th><th>狀態</th><th>管理操作</th></tr></thead>
+          <tbody>
+            ${athletes.map((a) => `
+              <tr>
+                <td><b>${esc(a.test_id || a.squad_code)}</b></td>
+                <td>${esc(a.time_label || a.scheduled_time || "-")}</td>
+                <td>${esc(a.batch_name || "-")}</td>
+                <td><b>${esc(a.chinese_name || a.name)}</b></td>
+                <td>${esc(a.english_name || "-")}</td>
+                <td>${esc(a.gender)}</td>
+                <td><span class="status-chip st-${esc(a.flow_status)}">${STATUS_LABELS[a.flow_status] || a.flow_status}</span></td>
+                <td class="row-wrap">
+                  <button type="button" class="btn btn-outline btn-sm" data-edit-ath="${a.athlete_id}">編輯</button>
+                  ${a.exec_status === "not_started"
+                    ? `<button type="button" class="btn btn-danger btn-sm" data-del-ath="${a.athlete_id}:${esc(a.name)}">移除</button>`
+                    : `<button type="button" class="btn btn-warn btn-sm" data-del-rec="${a.athlete_id}:${esc(a.name)}">重設/刪成績</button>`}
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
     </div>
   `;
 
   document.getElementById("admin-export-csv").onclick = exportCurrentSessionCsv;
-  if (isGasUrlFixed()) document.getElementById("admin-edit-gas").classList.add("hidden");
-  document.getElementById("admin-edit-gas").onclick = () => {
-    const val = prompt("請輸入 Google Apps Script 網頁應用程式網址：", getGasUrl());
-    if (val !== null) {
-      localStorage.setItem(GAS_URL_KEY, val.trim());
-      toast("已更新連線網址", "ok");
-    }
+  document.getElementById("admin-change-pw-btn").onclick = openChangePasswordModal;
+  document.getElementById("admin-coach-pw-btn").onclick = async () => {
+    const npw = prompt("請輸入新的 Coach 共用登入密碼（至少 4 位）：");
+    if (!npw) return;
+    try {
+      await gasApi("update_coach_passcode", { new_passcode: npw });
+      toast("Coach 共用密碼已更新", "ok");
+    } catch (err) { toast(err.message, "err"); }
+  };
+  document.getElementById("admin-audit-btn").onclick = async () => {
+    const res = await gasApi("audit_logs", { limit: 60 });
+    showModal("操作稽核紀錄 (Audit Logs)", `
+      <div style="max-height:60vh; overflow-y:auto; font-size:12px;">
+        ${(res.logs || []).map((l) => `
+          <div style="padding:7px 0; border-bottom:1px solid #e2e8f0;">
+            <b>${esc(l.changed_by)}</b> · <span class="badge st-scheduled">${esc(l.action)}</span> · ${esc(l.target_table)} #${esc(l.record_id)}
+            <div style="color:#64748b;">${esc(l.changed_at)} ｜ ${esc(l.detail)}</div>
+          </div>
+        `).join("") || "暫無紀錄"}
+      </div>
+    `);
   };
 
-  const formSess = document.getElementById("new-session-form");
-  if (formSess) {
-    formSess.onsubmit = async (e) => {
-      e.preventDefault();
-      const fd = new FormData(formSess);
+  document.getElementById("quick-new-sess-btn").onclick = async () => {
+    const title = prompt("請輸入新測試場次名稱：", "Junior Squad Wattbike Testing");
+    if (!title) return;
+    const date = prompt("請輸入測試日期 (YYYY-MM-DD)：", new Date().toISOString().slice(0, 10));
+    if (!date) return;
+    try {
+      const res = await gasApi("create_session", { session_date: date, title, bike_count: 6 });
+      state.currentSessionId = res.id;
+      localStorage.setItem("wb_ghp_session_id", String(res.id));
+      toast("已建立新獨立測試場次", "ok");
+      await loadSessions();
+      await loadBoard();
+      renderAdminTab(container);
+    } catch (err) { toast(err.message, "err"); }
+  };
+
+  // Excel Athlete Import Preview
+  document.getElementById("preview-athletes-btn").onclick = async () => {
+    const fileInput = document.getElementById("imp-athletes-file");
+    if (!fileInput.files.length) { toast("請先選擇運動員 Excel 檔案", "err"); return; }
+    try {
+      const buf = await fileInput.files[0].arrayBuffer();
+      const parsed = window.WattbikeExcel.parseAthleteWorkbook(buf);
+      openAthleteImportPreviewModal(
+        parsed.rows,
+        parsed.errors,
+        document.getElementById("imp-sess-date").value,
+        document.getElementById("imp-sess-title").value,
+        Number(document.getElementById("imp-sess-bikes").value || 6),
+        container
+      );
+    } catch (err) { toast(err.message, "err"); }
+  };
+
+  // Resistance Excel Import Preview
+  document.getElementById("preview-res-btn").onclick = async () => {
+    const fileInput = document.getElementById("imp-res-file");
+    if (!fileInput.files.length) { toast("請先選擇阻力設定 Excel 檔案", "err"); return; }
+    const targetSid = Number(document.getElementById("imp-res-target").value);
+    try {
+      const buf = await fileInput.files[0].arrayBuffer();
+      const parsed = window.WattbikeExcel.parseResistanceWorkbook(buf);
+      openResistancePreviewModal(parsed.rules, parsed.errors, targetSid);
+    } catch (err) { toast(err.message, "err"); }
+  };
+
+  document.getElementById("view-res-readonly-btn").onclick = async () => {
+    const res = await gasApi("get_rules", { session_id: state.currentSessionId });
+    showModal("本場次現行 Wattbike 阻力對照表（唯讀）", `
+      <p style="margin:0 0 10px; font-size:12px; color:#475569;">體重先四捨五入至整數 kg（例：55.4 → 55；55.5 → 56）。如需修改請更新原 Excel 並重新匯入。</p>
+      <div class="table-wrap" style="max-height:60vh;">
+        <table>
+          <thead><tr><th>機型</th><th>性別</th><th>體重區間 (kg)</th><th>Air 風門</th><th>Mag 阻力</th></tr></thead>
+          <tbody>
+            ${(res.rules || []).map((r) => `
+              <tr><td>${esc(r.bike_model)}</td><td>${esc(r.gender)}</td><td>${r.min_weight_kg}–${r.max_weight_kg >= 999 ? "以上" : r.max_weight_kg}</td><td><b>${r.air_brake}</b></td><td><b>${r.magnet_brake}</b></td></tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    `);
+  };
+
+  document.getElementById("open-protocol-btn").onclick = () => openProtocolManagerModal(container);
+  document.getElementById("preview-proto-btn").onclick = async () => {
+    const fileInput = document.getElementById("imp-proto-file");
+    if (!fileInput.files.length) { toast("請先選擇 Test Protocol Excel 檔案", "err"); return; }
+    try {
+      const parsed = window.WattbikeExcel.parseProtocolWorkbook(await fileInput.files[0].arrayBuffer());
+      if (parsed.errors.length) { toast(parsed.errors[0], "err"); return; }
+      openProtocolManagerModal(container, parsed.stages);
+    } catch (err) { toast(err.message, "err"); }
+  };
+  document.getElementById("dl-tpl-athletes-btn").onclick = downloadAthleteTemplateXlsx;
+  document.getElementById("dl-tpl-proto-btn").onclick = downloadProtocolTemplateXlsx;
+  document.getElementById("dl-tpl-res-btn").onclick = downloadResistanceTemplateXlsx;
+  document.getElementById("add-sess-ath-btn").onclick = () => openSessionAthleteModal(null, container);
+
+  container.querySelectorAll("[data-edit-ath]").forEach((btn) => {
+    btn.onclick = () => {
+      const ath = athletes.find((a) => a.athlete_id === Number(btn.dataset.editAth));
+      if (ath) openSessionAthleteModal(ath, container);
+    };
+  });
+
+  container.querySelectorAll("[data-del-ath]").forEach((btn) => {
+    btn.onclick = async () => {
+      const [aid, name] = btn.dataset.delAth.split(":");
+      if (!confirm(`確定從本場次移除尚未開始測試的「${name}」？`)) return;
       try {
-        const res = await gasApi("create_session", {
-          session_date: fd.get("session_date"),
-          title: fd.get("title"),
-          bike_count: Number(fd.get("bike_count")),
-        });
-        state.currentSessionId = res.id;
-        localStorage.setItem("wb_ghp_session_id", String(res.id));
-        toast("已建立新測試場次", "ok");
-        await loadSessions();
+        await gasApi("remove_session_athlete", { session_id: state.currentSessionId, athlete_id: Number(aid) });
+        toast(`已移除 ${name}`, "ok");
         await loadBoard();
         renderAdminTab(container);
       } catch (err) { toast(err.message, "err"); }
     };
-  }
-
-  if (isAdmin) {
-    loadAdminUsersPanel();
-    document.getElementById("add-user-btn").onclick = openAddUserModal;
-  }
-}
-
-async function loadAdminUsersPanel() {
-  const el = document.getElementById("users-manage-list");
-  if (!el) return;
-  const res = await gasApi("list_users");
-  el.innerHTML = `
-    <table>
-      <thead><tr><th>帳號</th><th>名稱</th><th>權限</th><th>狀態</th><th>操作</th></tr></thead>
-      <tbody>
-        ${res.users.map((u) => `
-          <tr>
-            <td><b>${esc(u.username)}</b></td>
-            <td>${esc(u.display_name)}</td>
-            <td>${u.role === "admin" ? "管理員" : "教練/工作人員"}</td>
-            <td><span class="status-chip ${u.is_active ? "st-completed" : "st-dns"}">${u.is_active ? "啟用" : "停用"}</span></td>
-            <td class="row-wrap">
-              <button type="button" class="btn btn-outline btn-sm" data-reset-pw="${u.id}:${esc(u.username)}">重設密碼</button>
-              ${u.id !== state.user.id ? `<button type="button" class="btn btn-outline btn-sm" data-toggle-user="${u.id}:${u.is_active ? 0 : 1}">${u.is_active ? "停用" : "啟用"}</button>` : ""}
-            </td>
-          </tr>
-        `).join("")}
-      </tbody>
-    </table>
-  `;
-
-  el.querySelectorAll("[data-reset-pw]").forEach((btn) => {
-    btn.onclick = async () => {
-      const [uid, uname] = btn.dataset.resetPw.split(":");
-      const npw = prompt(`請為帳號 ${uname} 設定新密碼（至少 6 個字元）：`);
-      if (!npw) return;
-      try {
-        await gasApi("update_user", { user_id: Number(uid), new_password: npw });
-        toast(`已更新 ${uname} 的密碼`, "ok");
-      } catch (err) { toast(err.message, "err"); }
-    };
   });
 
-  el.querySelectorAll("[data-toggle-user]").forEach((btn) => {
+  container.querySelectorAll("[data-del-rec]").forEach((btn) => {
     btn.onclick = async () => {
-      const [uid, nextActive] = btn.dataset.toggleUser.split(":");
+      const [aid, name] = btn.dataset.delRec.split(":");
+      if (!confirm(`警告：確定由管理員刪除「${name}」在本場次的測試成績紀錄？（歷史場次不受影響）`)) return;
       try {
-        await gasApi("update_user", { user_id: Number(uid), is_active: nextActive === "1" });
-        loadAdminUsersPanel();
+        await gasApi("admin_delete_record", { session_id: state.currentSessionId, athlete_id: Number(aid) });
+        toast(`已重設 ${name} 本場次成績`, "ok");
+        await loadBoard();
+        renderAdminTab(container);
       } catch (err) { toast(err.message, "err"); }
     };
   });
 }
 
-function openAddUserModal() {
-  showModal("新增教練 / 工作人員帳號", `
-    <form id="add-user-form" class="stack-md">
-      <label class="field"><span>登入帳號</span><input name="username" required /></label>
-      <label class="field"><span>顯示名稱</span><input name="display_name" required /></label>
-      <label class="field"><span>權限角色</span><select name="role"><option value="staff">教練 / 工作人員 (staff)</option><option value="admin">行政管理員 (admin)</option></select></label>
-      <label class="field"><span>初始密碼 (至少 6 位)</span><input type="password" name="password" minlength="6" required /></label>
-      <button type="submit" class="btn btn-primary">建立帳號</button>
+function openAthleteImportPreviewModal(initialRows, initialErrors, sessDate, sessTitle, bikeCount, adminContainer) {
+  let rows = initialRows.map((r) => ({ ...r }));
+
+  const renderModal = () => {
+    const errors = [];
+    const seen = new Set();
+    rows.forEach((r, i) => {
+      const tid = String(r.test_id || "").trim();
+      if (!tid) errors.push(`第 ${i + 1} 列缺少 Test ID`);
+      else if (seen.has(tid)) errors.push(`第 ${i + 1} 列 Test ID 重複: ${tid}`);
+      else seen.add(tid);
+      if (!r.chinese_name && !r.english_name) errors.push(`第 ${i + 1} 列缺少姓名`);
+    });
+
+    showModal(`匯入運動員預覽（共 ${rows.length} 人 → ${esc(sessDate)} ${esc(sessTitle)}）`, `
+      <div class="stack-md">
+        ${errors.length ? `<div class="alert alert-error">${errors.slice(0, 6).map(esc).join("<br/>")}${errors.length > 6 ? `<br/>...共 ${errors.length} 項錯誤` : ""}</div>` : `<div class="alert alert-info">資料驗證通過，可直接修改欄位、新增或刪除列，確認無誤後按下方按鈕建立獨立場次。</div>`}
+        <div class="table-wrap" style="max-height:52vh;">
+          <table>
+            <thead><tr><th>開始時間</th><th>結束時間</th><th>組別</th><th>Test ID</th><th>中文姓名</th><th>英文姓名</th><th>性別</th><th>DOB</th><th></th></tr></thead>
+            <tbody>
+              ${rows.map((r, i) => `
+                <tr>
+                  <td><input class="input" style="width:74px;padding:4px;font-size:12px;" data-imp-f="${i}:start_time" value="${esc(r.start_time)}" /></td>
+                  <td><input class="input" style="width:74px;padding:4px;font-size:12px;" data-imp-f="${i}:end_time" value="${esc(r.end_time)}" /></td>
+                  <td><input class="input" style="width:66px;padding:4px;font-size:12px;" data-imp-f="${i}:group" value="${esc(r.group)}" /></td>
+                  <td><input class="input" style="width:56px;padding:4px;font-size:12px;" data-imp-f="${i}:test_id" value="${esc(r.test_id)}" /></td>
+                  <td><input class="input" style="width:88px;padding:4px;font-size:12px;" data-imp-f="${i}:chinese_name" value="${esc(r.chinese_name)}" /></td>
+                  <td><input class="input" style="width:130px;padding:4px;font-size:12px;" data-imp-f="${i}:english_name" value="${esc(r.english_name)}" /></td>
+                  <td><select class="input" style="width:58px;padding:4px;font-size:12px;" data-imp-f="${i}:gender"><option value="男" ${r.gender === "男" ? "selected" : ""}>男</option><option value="女" ${r.gender === "女" ? "selected" : ""}>女</option></select></td>
+                  <td><input class="input" style="width:98px;padding:4px;font-size:12px;" data-imp-f="${i}:dob" value="${esc(r.dob)}" /></td>
+                  <td><button type="button" class="btn btn-danger btn-sm" data-imp-del="${i}">✕</button></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="row-between">
+          <button type="button" class="btn btn-outline btn-sm" id="imp-add-row">+ 新增一列</button>
+          <button type="button" class="btn btn-primary" id="imp-confirm-btn" ${errors.length || !rows.length ? "disabled" : ""}>確認匯入並建立新場次 (${rows.length} 人)</button>
+        </div>
+      </div>
+    `);
+
+    document.querySelectorAll("[data-imp-f]").forEach((el) => {
+      el.onchange = () => {
+        const [i, field] = el.dataset.impF.split(":");
+        rows[Number(i)][field] = el.value;
+        if (field === "test_id") renderModal();
+      };
+    });
+    document.querySelectorAll("[data-imp-del]").forEach((btn) => {
+      btn.onclick = () => { rows.splice(Number(btn.dataset.impDel), 1); renderModal(); };
+    });
+    document.getElementById("imp-add-row").onclick = () => {
+      rows.push({ start_time: "09:00", end_time: "09:15", group: "A組", test_id: String(rows.length + 1), chinese_name: "", english_name: "", gender: "男", dob: "" });
+      renderModal();
+    };
+    document.getElementById("imp-confirm-btn").onclick = async () => {
+      try {
+        const btn = document.getElementById("imp-confirm-btn");
+        btn.disabled = true;
+        btn.textContent = "正在寫入 Google Sheets...";
+        const res = await gasApi("import_session_athletes", {
+          session_date: sessDate,
+          title: sessTitle,
+          bike_count: bikeCount,
+          athletes: rows,
+        });
+        state.currentSessionId = res.session_id;
+        localStorage.setItem("wb_ghp_session_id", String(res.session_id));
+        toast(`成功建立新場次並匯入 ${res.imported_count} 名運動員！`, "ok");
+        closeModal();
+        await loadSessions();
+        await loadBoard();
+        renderAdminTab(adminContainer);
+      } catch (err) {
+        toast(err.message, "err");
+        renderModal();
+      }
+    };
+  };
+  renderModal();
+}
+
+function openResistancePreviewModal(rules, errors, targetSid) {
+  const targetLabel = targetSid === 0 ? "系統預設阻力表" : `目前場次 (#${targetSid})`;
+  showModal(`Wattbike 阻力設定預覽（${rules.length} 條規則 → ${targetLabel}）`, `
+    <div class="stack-md">
+      ${errors.length ? `<div class="alert alert-error">${errors.map(esc).join("<br/>")}</div>` : `<div class="alert alert-info">已解析 Pro/Trainer 男女四表共 ${rules.length} 條級別規則（採整數 kg 四捨五入）。請確認後套用。</div>`}
+      <div class="table-wrap" style="max-height:50vh;">
+        <table>
+          <thead><tr><th>機型</th><th>性別</th><th>體重區間 (kg)</th><th>Air 風門</th><th>Mag 阻力</th></tr></thead>
+          <tbody>
+            ${rules.map((r) => `<tr><td>${esc(r.bike_model)}</td><td>${esc(r.gender)}</td><td>${esc(r.band_label || (r.min_weight_kg + "–" + r.max_weight_kg))}</td><td><b>${r.air_brake}</b></td><td><b>${r.magnet_brake}</b></td></tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+      <button type="button" class="btn btn-primary" id="confirm-res-imp-btn" ${errors.length || !rules.length ? "disabled" : ""}>確認套用阻力設定至 ${targetLabel}</button>
+    </div>
+  `);
+
+  document.getElementById("confirm-res-imp-btn").onclick = async () => {
+    try {
+      await gasApi("import_resistance_rules", { session_id: targetSid, rules });
+      toast(`已成功更新 ${targetLabel}（${rules.length} 條規則）`, "ok");
+      closeModal();
+      await loadBoard();
+    } catch (err) { toast(err.message, "err"); }
+  };
+}
+
+function downloadAthleteTemplateXlsx() {
+  if (!window.XLSX) { toast("Excel 模組未載入", "err"); return; }
+  const aoa = [
+    ["Test Time", "Test Time", "Group", "Test ID", "Chinese Name", "English Name", "Gender", "DOB yyyy/mm/dd"],
+    ["09:00:00", "09:15:00", "A組", 1, "吳霆洭", "Ng Ting Hon", "M", "2005-05-14"],
+    ["09:00:00", "09:15:00", "A組", 2, "林思穎", "Lam Sze Wing", "F", "2009-07-17"],
+  ];
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), "Athletes");
+  window.XLSX.writeFile(wb, "Template.xlsx");
+}
+
+function downloadProtocolTemplateXlsx() {
+  if (!window.XLSX) { toast("Excel 模組未載入", "err"); return; }
+  const current = state.board?.stages || [];
+  const aoa = [
+    ["項目名稱", "測試時間(秒)", "休息時間(秒)", "阻力規則(table/table+1/free)", "踏頻要求", "指標模式(power4/power2)"],
+    ...current.map((s) => [s.stage_name, s.work_duration_sec, s.rest_after_sec, s.resistance_rule || "table", s.cadence_note || "", s.metrics_mode || "power4"]),
+  ];
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), "TestProtocol");
+  window.XLSX.writeFile(wb, "Test_Protocol_Template.xlsx");
+}
+
+async function downloadResistanceTemplateXlsx() {
+  if (!window.XLSX) { toast("Excel 模組未載入", "err"); return; }
+  const res = await gasApi("get_rules", { session_id: state.currentSessionId });
+  const rules = res.rules || [];
+  const pick = (model, gender) => rules.filter((r) => r.bike_model === model && r.gender === gender).sort((a, b) => Number(a.min_weight_kg) - Number(b.min_weight_kg));
+  const pm = pick("Pro", "男"), pf = pick("Pro", "女"), tm = pick("Trainer", "男"), tf = pick("Trainer", "女");
+  const fmtBand = (r) => !r ? "" : Number(r.min_weight_kg) === 0 ? `< ${Number(r.max_weight_kg) + 1}` : Number(r.max_weight_kg) >= 999 ? `≥ ${r.min_weight_kg}` : `${r.min_weight_kg}–${r.max_weight_kg}`;
+  const aoa = [
+    ["Wattbike 建議阻力設定（10 秒及 1 分鐘測試） Recommended Resistance Settings"],
+    ["體重先四捨五入至整數 kg 再對應級別（例：55.4 kg → 55 kg → 51–55；55.5 kg → 56 kg → 56–60）"],
+    ["Wattbike Pro · 男 Male", "", "", "Wattbike Pro · 女 Female", "", "", "Wattbike Trainer · 男 Male", "", "", "Wattbike Trainer · 女 Female", "", ""],
+    ["體重 (kg)", "Air 風門", "Mag 阻力", "體重 (kg)", "Air 風門", "Mag 阻力", "體重 (kg)", "Air 風門", "Mag 阻力", "體重 (kg)", "Air 風門", "Mag 阻力"],
+  ];
+  const maxLen = Math.max(pm.length, pf.length, tm.length, tf.length);
+  for (let i = 0; i < maxLen; i++) {
+    aoa.push([
+      fmtBand(pm[i]), pm[i]?.air_brake ?? "", pm[i]?.magnet_brake ?? "",
+      fmtBand(pf[i]), pf[i]?.air_brake ?? "", pf[i]?.magnet_brake ?? "",
+      fmtBand(tm[i]), tm[i]?.air_brake ?? "", tm[i]?.magnet_brake ?? "",
+      fmtBand(tf[i]), tf[i]?.air_brake ?? "", tf[i]?.magnet_brake ?? "",
+    ]);
+  }
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), "Resistance");
+  window.XLSX.writeFile(wb, "Wattbike 建議阻力設定.xlsx");
+}
+
+function openProtocolManagerModal(adminContainer, initialStages = null) {
+  let stages = (initialStages || state.board?.stages || []).map((s) => ({ ...s }));
+
+  const renderProto = () => {
+    showModal("Test Protocol 測試程序管理（僅管理員）", `
+      <div class="stack-md">
+        <div class="row-wrap">
+          <label class="field" style="flex:1;">
+            <span>或從 Excel 匯入程序預覽 (.xlsx)</span>
+            <input id="proto-excel-inp" type="file" accept=".xlsx,.xls,.csv" />
+          </label>
+          <button type="button" class="btn btn-outline btn-sm" id="proto-load-excel-btn">載入 Excel 預覽</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>序</th><th>項目名稱</th><th>測試(秒)</th><th>休息(秒)</th><th>阻力規則</th><th>指標</th><th>調序</th></tr></thead>
+            <tbody>
+              ${stages.map((st, i) => `
+                <tr>
+                  <td>${i + 1}</td>
+                  <td><input class="input" style="width:96px;padding:4px;font-size:12px;" data-pf="${i}:stage_name" value="${esc(st.stage_name)}" /></td>
+                  <td><input class="input" style="width:64px;padding:4px;font-size:12px;" type="number" data-pf="${i}:work_duration_sec" value="${st.work_duration_sec}" /></td>
+                  <td><input class="input" style="width:68px;padding:4px;font-size:12px;" type="number" data-pf="${i}:rest_after_sec" value="${st.rest_after_sec}" /></td>
+                  <td>
+                    <select class="input" style="width:86px;padding:4px;font-size:12px;" data-pf="${i}:resistance_rule">
+                      <option value="table" ${st.resistance_rule === "table" ? "selected" : ""}>左表</option>
+                      <option value="table+1" ${st.resistance_rule === "table+1" ? "selected" : ""}>左表+1</option>
+                      <option value="free" ${st.resistance_rule === "free" ? "selected" : ""}>自選阻力</option>
+                    </select>
+                  </td>
+                  <td>
+                    <select class="input" style="width:82px;padding:4px;font-size:12px;" data-pf="${i}:metrics_mode">
+                      <option value="power4" ${st.metrics_mode === "power4" ? "selected" : ""}>4指標</option>
+                      <option value="power2" ${st.metrics_mode === "power2" ? "selected" : ""}>2指標</option>
+                    </select>
+                  </td>
+                  <td class="row-wrap">
+                    <button type="button" class="btn btn-outline btn-sm" data-pmove="${i}:-1" ${i === 0 ? "disabled" : ""}>↑</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-pmove="${i}:1" ${i === stages.length - 1 ? "disabled" : ""}>↓</button>
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="row-between">
+          <button type="button" class="btn btn-outline" id="save-proto-default">儲存為系統預設程序 (Default)</button>
+          <button type="button" class="btn btn-primary" id="save-proto-session">僅套用至本場次</button>
+        </div>
+      </div>
+    `);
+
+    document.querySelectorAll("[data-pf]").forEach((el) => {
+      el.onchange = () => {
+        const [i, f] = el.dataset.pf.split(":");
+        stages[Number(i)][f] = f.includes("sec") ? Number(el.value) : el.value;
+      };
+    });
+    document.querySelectorAll("[data-pmove]").forEach((btn) => {
+      btn.onclick = () => {
+        const [i, delta] = btn.dataset.pmove.split(":").map(Number);
+        const j = i + delta;
+        [stages[i], stages[j]] = [stages[j], stages[i]];
+        renderProto();
+      };
+    });
+    document.getElementById("proto-load-excel-btn").onclick = async () => {
+      const inp = document.getElementById("proto-excel-inp");
+      if (!inp.files.length) return;
+      const parsed = window.WattbikeExcel.parseProtocolWorkbook(await inp.files[0].arrayBuffer());
+      if (parsed.errors.length) { toast(parsed.errors[0], "err"); return; }
+      stages = parsed.stages;
+      renderProto();
+    };
+    const doSave = async (sid) => {
+      try {
+        await gasApi("save_protocol", { session_id: sid, stages });
+        toast(sid === 0 ? "已更新系統預設測試程序" : "已更新本場次獨立測試程序", "ok");
+        closeModal();
+        await loadBoard();
+        renderAdminTab(adminContainer);
+      } catch (err) { toast(err.message, "err"); }
+    };
+    document.getElementById("save-proto-default").onclick = () => doSave(0);
+    document.getElementById("save-proto-session").onclick = () => doSave(state.currentSessionId);
+  };
+  renderProto();
+}
+
+function openSessionAthleteModal(ath, adminContainer) {
+  const isEdit = Boolean(ath);
+  showModal(isEdit ? `編輯場次運動員 (${ath.name})` : "新增運動員至本場次", `
+    <form id="sess-ath-form" class="stack-sm">
+      <div class="grid-2">
+        <label class="field"><span>Test ID</span><input name="test_id" value="${esc(ath?.test_id || ath?.squad_code || "")}" required /></label>
+        <label class="field"><span>組別 (Group)</span><input name="group" value="${esc(ath?.batch_name || "A組")}" required /></label>
+        <label class="field"><span>開始時間</span><input name="start_time" value="${esc(ath?.scheduled_time || "09:00")}" /></label>
+        <label class="field"><span>結束時間</span><input name="end_time" value="${esc(ath?.end_time || "09:15")}" /></label>
+        <label class="field"><span>中文姓名</span><input name="chinese_name" value="${esc(ath?.chinese_name || ath?.name || "")}" required /></label>
+        <label class="field"><span>英文姓名</span><input name="english_name" value="${esc(ath?.english_name || "")}" /></label>
+        <label class="field"><span>性別</span><select name="gender"><option value="男" ${ath?.gender === "男" ? "selected" : ""}>男</option><option value="女" ${ath?.gender === "女" ? "selected" : ""}>女</option></select></label>
+        <label class="field"><span>出生日期 (YYYY-MM-DD)</span><input name="dob" value="${esc(ath?.dob || "")}" /></label>
+      </div>
+      <button type="submit" class="btn btn-primary">${isEdit ? "儲存修改（僅影響本場次）" : "新增至本場次"}</button>
     </form>
   `);
-  document.getElementById("add-user-form").onsubmit = async (e) => {
+  document.getElementById("sess-ath-form").onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
+    const payload = {
+      session_id: state.currentSessionId,
+      test_id: fd.get("test_id"),
+      group: fd.get("group"),
+      start_time: fd.get("start_time"),
+      end_time: fd.get("end_time"),
+      chinese_name: fd.get("chinese_name"),
+      english_name: fd.get("english_name"),
+      gender: fd.get("gender"),
+      dob: fd.get("dob"),
+    };
     try {
-      await gasApi("create_user", { username: fd.get("username"), display_name: fd.get("display_name"), role: fd.get("role"), password: fd.get("password") });
-      toast("帳號建立成功", "ok");
+      if (isEdit) {
+        await gasApi("update_session_athlete", { ...payload, athlete_id: ath.athlete_id });
+        toast("已更新本場次運動員資料", "ok");
+      } else {
+        await gasApi("add_session_athlete", payload);
+        toast("已新增運動員至本場次", "ok");
+      }
       closeModal();
-      loadAdminUsersPanel();
+      await loadBoard();
+      renderAdminTab(adminContainer);
     } catch (err) { toast(err.message, "err"); }
   };
 }
 
 function openChangePasswordModal() {
-  showModal(`修改密碼 (${state.user.username})`, `
+  showModal("修改 Admin 管理員密碼", `
     <form id="own-pw-form" class="stack-md">
-      <label class="field"><span>原密碼</span><input type="password" name="old_password" required /></label>
-      <label class="field"><span>新密碼 (至少 6 位)</span><input type="password" name="new_password" minlength="6" required /></label>
-      <label class="field"><span>再次確認新密碼</span><input type="password" name="confirm_password" minlength="6" required /></label>
+      <label class="field"><span>原管理員密碼</span><input type="password" name="old_password" required /></label>
+      <label class="field"><span>新密碼 (至少 4 位)</span><input type="password" name="new_password" minlength="4" required /></label>
+      <label class="field"><span>再次確認新密碼</span><input type="password" name="confirm_password" minlength="4" required /></label>
       <button type="submit" class="btn btn-primary">確認修改密碼</button>
     </form>
   `);
@@ -1262,9 +1701,7 @@ function openChangePasswordModal() {
     if (fd.get("new_password") !== fd.get("confirm_password")) { toast("兩次輸入的新密碼不一致", "err"); return; }
     try {
       await gasApi("change_password", { old_password: fd.get("old_password"), new_password: fd.get("new_password") });
-      state.user.using_default_password = false;
-      document.getElementById("default-pw-banner").classList.add("hidden");
-      toast("密碼已成功更新", "ok");
+      toast("管理員密碼已成功更新", "ok");
       closeModal();
     } catch (err) { toast(err.message, "err"); }
   };
