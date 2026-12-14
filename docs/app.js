@@ -11,9 +11,17 @@ const GAS_URL_KEY = "wb_gas_url_v1";
   }
 })();
 
-function getGasUrl() {
-  return (localStorage.getItem(GAS_URL_KEY) || window.WATTBIKE_GAS_URL || "").trim();
+// 連線網址優先使用 config.js 內固定的網址；只有 config.js 留空時，才使用瀏覽器內手動儲存的網址
+function isGasUrlFixed() {
+  return Boolean(String(window.WATTBIKE_GAS_URL || "").trim());
 }
+
+function getGasUrl() {
+  return (String(window.WATTBIKE_GAS_URL || "").trim() || localStorage.getItem(GAS_URL_KEY) || "").trim();
+}
+
+// 預設密碼提示橫幅：訪客 / 管理員的固定密碼為刻意設定，不需每次提醒
+const SHOW_DEFAULT_PW_BANNER = false;
 
 const STATUS_LABELS = {
   scheduled: "未報到",
@@ -173,6 +181,7 @@ async function bootstrap() {
   const hasUrl = Boolean(getGasUrl());
   document.getElementById("gas-url-panel").classList.toggle("hidden", hasUrl);
   document.getElementById("gas-url-input").value = getGasUrl();
+  document.getElementById("edit-gas-url-link").parentElement.classList.toggle("hidden", isGasUrlFixed());
 
   if (!state.token || !hasUrl) {
     showLogin();
@@ -204,7 +213,7 @@ async function enterApp() {
   document.getElementById("app-shell").classList.remove("hidden");
   document.getElementById("user-display-name").textContent = state.user.display_name;
   document.getElementById("user-role-badge").textContent = state.user.role === "admin" ? "行政管理員" : "教練/工作人員";
-  document.getElementById("default-pw-banner").classList.toggle("hidden", !state.user.using_default_password);
+  document.getElementById("default-pw-banner").classList.toggle("hidden", !(SHOW_DEFAULT_PW_BANNER && state.user.using_default_password));
 
   await loadSessions();
   await loadBoard();
@@ -1133,6 +1142,7 @@ async function renderAdminTab(container) {
   `;
 
   document.getElementById("admin-export-csv").onclick = exportCurrentSessionCsv;
+  if (isGasUrlFixed()) document.getElementById("admin-edit-gas").classList.add("hidden");
   document.getElementById("admin-edit-gas").onclick = () => {
     const val = prompt("請輸入 Google Apps Script 網頁應用程式網址：", getGasUrl());
     if (val !== null) {
