@@ -313,7 +313,12 @@ tr:hover td { background: #f8fafc; }
   text-align: left; cursor: pointer; box-shadow: var(--shadow); font: inherit; color: inherit;
 }
 .pipe-card.active { border-color: var(--accent); background: #f0f9ff; }
+.pipe-card .lbl-short { display: none; }
 .pipe-num { font-size: 26px; font-weight: 800; margin-top: 2px; }
+.filter-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; padding: 10px 12px; }
+.filter-bar .filter-batch { flex: 0 1 210px; min-width: 0; }
+.filter-bar .filter-search { flex: 1 1 220px; max-width: 280px; min-width: 0; }
+.filter-bar .filter-sync { flex: 0 0 auto; white-space: nowrap; }
 .progress-track { height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
 .progress-fill { height: 100%; background: linear-gradient(90deg, #16a34a, #22c55e); transition: width 0.3s ease; }
 .bike-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
@@ -382,8 +387,18 @@ tr:hover td { background: #f8fafc; }
   .main-content { padding: 10px; }
   .tab-btn { padding: 10px 11px; font-size: 13px; }
   .card { padding: 12px; }
-  .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .pipe-num { font-size: 22px; }
+  .pipeline { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .pipe-card { padding: 6px 2px; border-radius: 10px; text-align: center; border-width: 1.5px; min-width: 0; }
+  .pipe-card .stat-label { font-size: 11px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pipe-card .lbl-full { display: none; }
+  .pipe-card .lbl-short { display: inline; }
+  .pipe-num { font-size: 17px; margin-top: 2px; line-height: 1.1; }
+  .filter-bar { padding: 8px; gap: 6px; border-radius: 12px; }
+  .filter-bar .input { padding: 6px 8px; border-radius: 8px; height: 36px; }
+  .filter-bar .filter-batch { flex: 0 1 43%; max-width: 43%; min-width: 0; font-size: 14px; }
+  .filter-bar .filter-search { flex: 1 1 0; max-width: none; min-width: 0; font-size: 16px; }
+  .filter-bar .filter-sync { flex: 0 0 36px; width: 36px; height: 36px; padding: 0; font-size: 17px; border-radius: 8px; }
+  .filter-bar .sync-label { display: none; }
   .bike-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .timer-clock { font-size: 30px; }
   .setup-val { font-size: 16px; }

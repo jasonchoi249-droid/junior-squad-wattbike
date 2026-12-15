@@ -35,11 +35,11 @@ const STATUS_LABELS = {
 };
 
 const PROGRESS_GROUPS = [
-  { key: "need_measure", label: "未度高 / 磅重", color: "#334155", match: (a) => a.needs_anthropometry && a.flow_status !== "dns" && a.flow_status !== "dnf" && a.exec_status !== "completed" },
-  { key: "not_tested", label: "未測試", color: "#b45309", match: (a) => a.is_ready_to_test },
-  { key: "testing", label: "目前測試中", color: "#0e7490", match: (a) => a.flow_status === "testing" },
-  { key: "completed", label: "已完成", color: "#15803d", match: (a) => a.flow_status === "completed" },
-  { key: "out", label: "缺席 / 中止", color: "#b91c1c", match: (a) => ["dns", "dnf"].includes(a.flow_status) },
+  { key: "need_measure", label: "未度高 / 磅重", shortLabel: "待度磅", color: "#334155", match: (a) => a.needs_anthropometry && a.flow_status !== "dns" && a.flow_status !== "dnf" && a.exec_status !== "completed" },
+  { key: "not_tested", label: "未測試", shortLabel: "未測", color: "#b45309", match: (a) => a.is_ready_to_test },
+  { key: "testing", label: "目前測試中", shortLabel: "測試中", color: "#0e7490", match: (a) => a.flow_status === "testing" },
+  { key: "completed", label: "已完成", shortLabel: "完成", color: "#15803d", match: (a) => a.flow_status === "completed" },
+  { key: "out", label: "缺席 / 中止", shortLabel: "缺止", color: "#b91c1c", match: (a) => ["dns", "dnf"].includes(a.flow_status) },
 ];
 
 const state = {
@@ -297,13 +297,13 @@ function getFilteredAthletes() {
 function renderFilterBar() {
   const batches = state.board?.batches || [];
   return `
-    <div class="card row-wrap" style="margin-bottom:14px;">
-      <input id="filter-search" class="input" style="max-width:240px;" type="search" placeholder="搜尋編號或姓名..." value="${esc(state.searchText)}" />
-      <select id="filter-batch" class="input" style="max-width:210px;">
+    <div class="card filter-bar" style="margin-bottom:12px;">
+      <select id="filter-batch" class="input filter-batch" aria-label="篩選組別">
         <option value="ALL">全部組別 (${state.board?.athletes.length || 0}人)</option>
         ${batches.map((b) => `<option value="${esc(b.id)}" ${state.batchFilter === String(b.id) ? "selected" : ""}>${esc(b.scheduled_time)} ${esc(b.batch_name)}</option>`).join("")}
       </select>
-      <button type="button" class="btn btn-outline btn-sm" id="manual-refresh-btn">↻ 重新同步</button>
+      <input id="filter-search" class="input filter-search" type="search" placeholder="搜尋編號/姓名" aria-label="搜尋編號或姓名" value="${esc(state.searchText)}" />
+      <button type="button" class="btn btn-outline btn-sm filter-sync" id="manual-refresh-btn" title="重新同步" aria-label="重新同步"><span aria-hidden="true">↻</span><span class="sync-label"> 重新同步</span></button>
     </div>
   `;
 }
@@ -432,11 +432,11 @@ function renderDashboard(container) {
 
     <div class="pipeline" style="margin-bottom:12px;">
       <button type="button" class="pipe-card ${state.dashGroup === "ALL" ? "active" : ""}" data-dash-group="ALL">
-        <div class="stat-label">全部</div><div class="pipe-num">${list.length}</div>
+        <div class="stat-label"><span class="lbl-full">全部</span><span class="lbl-short">全部</span></div><div class="pipe-num">${list.length}</div>
       </button>
       ${PROGRESS_GROUPS.map((g) => `
         <button type="button" class="pipe-card ${state.dashGroup === g.key ? "active" : ""}" data-dash-group="${g.key}">
-          <div class="stat-label">${g.label}</div><div class="pipe-num" style="color:${g.color};">${groupCounts[g.key]}</div>
+          <div class="stat-label"><span class="lbl-full">${g.label}</span><span class="lbl-short">${g.shortLabel}</span></div><div class="pipe-num" style="color:${g.color};">${groupCounts[g.key]}</div>
         </button>
       `).join("")}
     </div>
@@ -1103,7 +1103,8 @@ async function renderHistoryTab(container) {
         <h3 style="margin:0;">運動員資料庫與歷史追蹤 (${state.athletesAll.length} 人)</h3>
         <div class="row-wrap">
           <input id="ath-hist-search" class="input" style="max-width:240px;" type="search" placeholder="搜尋編號或姓名..." />
-          <button type="button" class="btn btn-primary btn-sm" id="export-session-csv">匯出本場次 CSV (Excel 可直接開啟)</button>
+          ${state.user?.role === "admin" ? `<button type="button" class="btn btn-primary btn-sm" id="export-session-xlsx">匯出最終測試結果 (.xlsx)</button>` : ""}
+          <button type="button" class="btn btn-outline btn-sm" id="export-session-csv">匯出本場次 CSV (備用)</button>
         </div>
       </div>
       <div class="table-wrap">
@@ -1141,7 +1142,307 @@ async function renderHistoryTab(container) {
 
   renderRows();
   document.getElementById("ath-hist-search").oninput = (e) => renderRows(e.target.value);
+  const xlsxBtn = document.getElementById("export-session-xlsx");
+  if (xlsxBtn) xlsxBtn.onclick = () => withBusy(xlsxBtn, "匯出中...", () => exportCurrentSessionTemplateXlsx());
   document.getElementById("export-session-csv").onclick = exportCurrentSessionCsv;
+}
+
+function colToLetter(n) {
+  let s = "";
+  let num = n;
+  while (num > 0) {
+    const m = (num - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    num = Math.floor((num - 1) / 26);
+  }
+  return s;
+}
+
+function formatTemplateDate(isoDate) {
+  const m = String(isoDate || "").trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (!m) return String(isoDate || "");
+  return `${Number(m[3])}/${Number(m[2])}/${m[1]}`;
+}
+
+function normalizeDobStr(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (m) return `${m[1]}-${String(m[2]).padStart(2, "0")}-${String(m[3]).padStart(2, "0")}`;
+  m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  return s;
+}
+
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(`無法載入 ${src}`));
+    document.head.appendChild(s);
+  });
+}
+
+async function ensureExcelJS() {
+  if (window.ExcelJS?.Workbook) return window.ExcelJS;
+  try {
+    await loadScriptOnce("./vendor/exceljs.min.js");
+  } catch (_) {
+    await loadScriptOnce("https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js");
+  }
+  if (!window.ExcelJS?.Workbook) throw new Error("ExcelJS 匯出模組載入失敗");
+  return window.ExcelJS;
+}
+
+async function exportCurrentSessionTemplateXlsx() {
+  if (state.user?.role !== "admin") {
+    toast("僅管理員可匯出最終測試結果", "err");
+    return;
+  }
+  if (!state.board) {
+    toast("尚未載入測試場次資料", "err");
+    return;
+  }
+
+  const ExcelJS = await ensureExcelJS();
+  const sess = state.board.session || {};
+  const athletes = state.board.athletes || [];
+  const rawStages = [...(state.board.stages || [])].sort((a, b) => Number(a.stage_order) - Number(b.stage_order));
+  const stages = rawStages.length ? rawStages : [
+    { stage_order: 1, stage_key: "10s_1", stage_name: "6-Second Test - Attempt 1", metrics_mode: "power4" },
+    { stage_order: 2, stage_key: "10s_2", stage_name: "6-Second Test - Attempt 2", metrics_mode: "power4" },
+    { stage_order: 3, stage_key: "1min", stage_name: "60-Second Test", metrics_mode: "power4" },
+    { stage_order: 4, stage_key: "5min", stage_name: "5-Minute Test", metrics_mode: "power2" },
+  ];
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "HK Cycling Squad Wattbike System";
+  wb.created = new Date();
+  const ws = wb.addWorksheet("Test Result");
+
+  const fixedHeaders = [
+    "Group", "No.", "Chinese Name", "English Name", "Gender", "BOD",
+    "Age", "Height (cm)", "Sitting Height (cm)", "Weight (kg)", "Bike Model",
+  ];
+  const fixedWidths = [10, 8, 14, 24, 8, 13, 7, 12, 16, 12, 12];
+  const stageColors = ["FFA4C2F4", "FFCFE2F3", "FFB4A7D6", "FFF7B4AE"];
+
+  // Row 1 & Row 2 metadata
+  ws.getCell("A1").value = `Test：${sess.title || ""}`;
+  ws.mergeCells("A1:K1");
+  ws.getCell("A1").font = { name: "Calibri", size: 13, bold: true, color: { argb: "FF0F172A" } };
+  ws.getCell("A1").alignment = { vertical: "middle", horizontal: "left" };
+  ws.getRow(1).height = 24;
+
+  ws.getCell("A2").value = `Date：${formatTemplateDate(sess.session_date)}`;
+  ws.mergeCells("A2:K2");
+  ws.getCell("A2").font = { name: "Calibri", size: 11, bold: true, color: { argb: "FF334155" } };
+  ws.getCell("A2").alignment = { vertical: "middle", horizontal: "left" };
+  ws.getRow(2).height = 20;
+
+  // Build Row 3 stage merge headers + Row 4 column headers
+  const headersRow4 = [...fixedHeaders];
+  const colWidths = [...fixedWidths];
+  const stageDescriptors = [];
+  let curCol = fixedHeaders.length + 1;
+
+  ws.getRow(3).height = 24;
+  stages.forEach((st, idx) => {
+    const isPower2 = st.metrics_mode === "power2";
+    const span = isPower2 ? 3 : 8;
+    const startCol = curCol;
+    const endCol = curCol + span - 1;
+    const fillArgb = stageColors[idx % stageColors.length];
+
+    ws.mergeCells(3, startCol, 3, endCol);
+    const hdr3Cell = ws.getCell(3, startCol);
+    hdr3Cell.value = st.stage_name || st.stage_key || `Stage ${idx + 1}`;
+    for (let c = startCol; c <= endCol; c++) {
+      const cell = ws.getCell(3, c);
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fillArgb } };
+      cell.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FF0F172A" } };
+      cell.alignment = { vertical: "middle", horizontal: "center" };
+      cell.border = {
+        top: { style: "thin", color: { argb: "FF94A3B8" } },
+        bottom: { style: "thin", color: { argb: "FF94A3B8" } },
+        left: { style: "thin", color: { argb: "FF94A3B8" } },
+        right: { style: "thin", color: { argb: "FF94A3B8" } },
+      };
+    }
+
+    if (isPower2) {
+      headersRow4.push("Avg Power (W)", "Power/Weight (W/kg)", "Average Cadence (rpm)");
+      colWidths.push(13, 14, 15);
+    } else {
+      headersRow4.push(
+        "Air", "Magnet", "Peak Cadence (rpm)", "Average Cadence (rpm)",
+        "Peak Power (W)", "Power/Weight (W/kg)", "Average Power (W)", "Power/Weight (W/kg)"
+      );
+      colWidths.push(8, 9, 14, 15, 13, 14, 14, 14);
+    }
+    stageDescriptors.push({ st, isPower2, startCol });
+    curCol += span;
+  });
+
+  const totalCols = headersRow4.length;
+  const row4 = ws.getRow(4);
+  row4.height = 34;
+  headersRow4.forEach((txt, i) => {
+    const cell = row4.getCell(i + 1);
+    cell.value = txt;
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF4285F4" } };
+    cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+    cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+    cell.border = {
+      top: { style: "thin", color: { argb: "FFCBD5E1" } },
+      bottom: { style: "thin", color: { argb: "FFCBD5E1" } },
+      left: { style: "thin", color: { argb: "FFCBD5E1" } },
+      right: { style: "thin", color: { argb: "FFCBD5E1" } },
+    };
+  });
+
+  const yearMatch = String(sess.session_date || "").match(/^(\d{4})/);
+  const sessionYear = yearMatch ? Number(yearMatch[1]) : new Date().getFullYear();
+
+  athletes.forEach((a, idx) => {
+    const r = 5 + idx;
+    const row = ws.getRow(r);
+    row.height = 20;
+
+    const isDns = a.flow_status === "dns";
+    const isDnf = a.flow_status === "dnf";
+    const dobStr = normalizeDobStr(a.dob || "");
+    const dobYearMatch = dobStr.match(/^(\d{4})/);
+    const dobYear = dobYearMatch ? Number(dobYearMatch[1]) : null;
+    const rawNo = String(a.test_id || a.squad_code || "").trim();
+    const athleteNo = /^\d+$/.test(rawNo) ? Number(rawNo) : rawNo;
+    const genderCode = a.gender === "男" ? "M" : a.gender === "女" ? "F" : (a.gender || "");
+    const weightVal = isDns ? "ABS" : (a.weight_kg != null && a.weight_kg !== "" ? Number(a.weight_kg) : "");
+
+    row.getCell(1).value = a.batch_name || "";
+    row.getCell(2).value = athleteNo;
+    row.getCell(3).value = a.chinese_name || a.name || "";
+    row.getCell(4).value = a.english_name || "";
+    row.getCell(5).value = genderCode;
+    row.getCell(6).value = dobStr;
+
+    const ageCell = row.getCell(7);
+    ageCell.value = {
+      formula: `IF(F${r}="","",${sessionYear}-VALUE(LEFT(F${r},4)))`,
+      result: dobYear ? sessionYear - dobYear : "",
+    };
+    ageCell.numFmt = "0";
+
+    const hCell = row.getCell(8);
+    hCell.value = a.height_cm != null && a.height_cm !== "" ? Number(a.height_cm) : (isDns ? "ABS" : "");
+    if (typeof hCell.value === "number") hCell.numFmt = "0.0";
+
+    const shCell = row.getCell(9);
+    shCell.value = a.sitting_height_cm != null && a.sitting_height_cm !== "" ? Number(a.sitting_height_cm) : (isDns ? "ABS" : "");
+    if (typeof shCell.value === "number") shCell.numFmt = "0.0";
+
+    const wCell = row.getCell(10);
+    wCell.value = weightVal;
+    if (typeof wCell.value === "number") wCell.numFmt = "0.0";
+
+    row.getCell(11).value = a.bike_model || (isDns ? "ABS" : "");
+
+    const setMetricCell = (colIdx, val, numFmt) => {
+      const cell = row.getCell(colIdx);
+      cell.value = val;
+      if (typeof val === "number" && numFmt) cell.numFmt = numFmt;
+    };
+
+    const setWkgCell = (colIdx, pColIdx, powerVal) => {
+      const pColLetter = colToLetter(pColIdx);
+      let cached = "";
+      if (isDns || powerVal === "ABS") cached = "ABS";
+      else if (powerVal === "DNF") cached = "DNF";
+      else if (typeof powerVal === "number" && typeof weightVal === "number" && weightVal > 0) {
+        cached = Number((powerVal / weightVal).toFixed(4));
+      }
+      const cell = row.getCell(colIdx);
+      cell.value = {
+        formula: `IF(OR($J${r}="ABS",${pColLetter}${r}="ABS"),"ABS",IF(OR($J${r}="DNF",${pColLetter}${r}="DNF"),"DNF",IF(OR($J${r}="",${pColLetter}${r}="",$J${r}=0),"",${pColLetter}${r}/$J${r})))`,
+        result: cached,
+      };
+      cell.numFmt = "0.0";
+    };
+
+    stageDescriptors.forEach(({ st, isPower2, startCol }) => {
+      const sr = (a.stage_results || []).find(
+        (s) => s.stage_key === st.stage_key || Number(s.stage_order) === Number(st.stage_order)
+      );
+      const stageCompleted = Boolean(sr && (sr.stage_status === "completed" || sr.avg_power_w != null || sr.peak_power_w != null));
+      const fallback = isDns ? "ABS" : (isDnf && !stageCompleted ? "DNF" : "");
+      const valOrFallback = (v) => {
+        if (isDns) return "ABS";
+        if (v != null && v !== "") return Number(v);
+        return fallback;
+      };
+
+      if (isPower2) {
+        const avgP = valOrFallback(sr?.avg_power_w);
+        const avgC = valOrFallback(sr?.avg_cadence_rpm);
+        setMetricCell(startCol, avgP, "0");
+        setWkgCell(startCol + 1, startCol, avgP);
+        setMetricCell(startCol + 2, avgC, "0");
+      } else {
+        const air = valOrFallback(sr?.air_brake);
+        const mag = valOrFallback(sr?.magnet_brake);
+        const peakC = valOrFallback(sr?.peak_cadence_rpm);
+        const avgC = valOrFallback(sr?.avg_cadence_rpm);
+        const peakP = valOrFallback(sr?.peak_power_w);
+        const avgP = valOrFallback(sr?.avg_power_w);
+
+        setMetricCell(startCol, air, "0.#");
+        setMetricCell(startCol + 1, mag, "0.#");
+        setMetricCell(startCol + 2, peakC, "0");
+        setMetricCell(startCol + 3, avgC, "0");
+        setMetricCell(startCol + 4, peakP, "0");
+        setWkgCell(startCol + 5, startCol + 4, peakP);
+        setMetricCell(startCol + 6, avgP, "0");
+        setWkgCell(startCol + 7, startCol + 6, avgP);
+      }
+    });
+
+    for (let c = 1; c <= totalCols; c++) {
+      const cell = row.getCell(c);
+      const rawVal = cell.value && typeof cell.value === "object" && "result" in cell.value ? cell.value.result : cell.value;
+      const isAlertTag = rawVal === "ABS" || rawVal === "DNF";
+      cell.alignment = { vertical: "middle", horizontal: c === 3 || c === 4 ? "left" : "center" };
+      cell.font = isAlertTag
+        ? { name: "Calibri", size: 10, bold: true, color: { argb: "FFB91C1C" } }
+        : { name: "Calibri", size: 10, color: { argb: "FF0F172A" } };
+      cell.border = {
+        top: { style: "thin", color: { argb: "FFE2E8F0" } },
+        bottom: { style: "thin", color: { argb: "FFE2E8F0" } },
+        left: { style: "thin", color: { argb: "FFE2E8F0" } },
+        right: { style: "thin", color: { argb: "FFE2E8F0" } },
+      };
+    }
+  });
+
+  colWidths.forEach((w, i) => {
+    ws.getColumn(i + 1).width = w;
+  });
+
+  ws.views = [{ state: "frozen", xSplit: 4, ySplit: 4 }];
+  ws.autoFilter = {
+    from: { row: 4, column: 1 },
+    to: { row: Math.max(4, 4 + athletes.length), column: totalCols },
+  };
+
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `Wattbike_Results_${sess.session_date || "export"}.xlsx`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`已匯出 ${athletes.length} 位運動員測試結果 (.xlsx)`, "ok");
 }
 
 function exportCurrentSessionCsv() {
@@ -1303,7 +1604,8 @@ async function renderAdminTab(container) {
       <div class="card stack-md">
         <h3 style="margin:0;">4. 權限密碼、匯出與稽核</h3>
         <div class="row-wrap">
-          <button type="button" class="btn btn-primary btn-sm" id="admin-export-csv">匯出本場次 CSV</button>
+          <button type="button" class="btn btn-primary btn-sm" id="admin-export-xlsx">匯出最終測試結果 (.xlsx)</button>
+          <button type="button" class="btn btn-outline btn-sm" id="admin-export-csv">匯出本場次 CSV (備用)</button>
           <button type="button" class="btn btn-outline btn-sm" id="admin-change-pw-btn">更改 Admin 密碼</button>
           <button type="button" class="btn btn-outline btn-sm" id="admin-coach-pw-btn">更改 Coach 共用密碼</button>
           <button type="button" class="btn btn-outline btn-sm" id="admin-audit-btn">查看操作稽核紀錄</button>
@@ -1370,6 +1672,7 @@ async function renderAdminTab(container) {
     </div>
   `;
 
+  document.getElementById("admin-export-xlsx").onclick = (e) => withBusy(e.currentTarget, "匯出中...", () => exportCurrentSessionTemplateXlsx());
   document.getElementById("admin-export-csv").onclick = exportCurrentSessionCsv;
   document.getElementById("admin-change-pw-btn").onclick = openChangePasswordModal;
   document.getElementById("admin-coach-pw-btn").onclick = (e) => {

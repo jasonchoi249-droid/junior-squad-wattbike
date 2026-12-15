@@ -1,9 +1,10 @@
-const CACHE_NAME = "wattbike-ghp-v4";
+const CACHE_NAME = "wattbike-ghp-v5";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./vendor/xlsx.full.min.js",
+  "./vendor/exceljs.min.js",
   "./excel_parser.js",
   "./config.js",
   "./app.js",
