@@ -92,20 +92,18 @@
           <div class="app-title">香港單車梯隊 Wattbike 測試系統</div>
           <div class="session-picker-wrap">
             <select id="session-select" class="session-select" aria-label="選擇測試場次"></select>
-            <span id="protocol-lock-badge" class="badge badge-lock">🔒 既定程序已鎖定</span>
           </div>
         </div>
       </div>
 
       <div class="topbar-right">
-        <button id="sound-toggle-btn" type="button" class="btn btn-ghost btn-sm">🔔 提示音: 開</button>
+        <button id="sound-toggle-btn" type="button" class="btn btn-ghost btn-sm" title="提示音開關" aria-label="提示音開關">🔔</button>
         <span id="offline-badge" class="badge badge-warn hidden">待同步: <b id="offline-count">0</b></span>
-        <span id="ws-badge" class="badge badge-live">● Google Sheets 同步</span>
+        <span id="ws-badge" class="badge badge-offline hidden">○ 同步異常</span>
         <div class="user-pill">
           <span id="user-display-name"></span>
           <span id="user-role-badge" class="role-tag"></span>
         </div>
-        <button id="change-pw-btn" type="button" class="btn btn-outline btn-sm">改密碼</button>
         <button id="logout-btn" type="button" class="btn btn-outline btn-sm">登出</button>
       </div>
     </header>
@@ -117,8 +115,8 @@
 
     <nav class="tabbar" id="main-tabs" aria-label="主要功能分頁">
       <button class="tab-btn active" data-tab="dashboard">進度總覽</button>
-      <button class="tab-btn" data-tab="station-a">度高・坐高</button>
-      <button class="tab-btn" data-tab="station-b">磅重・配阻</button>
+      <button class="tab-btn" data-tab="station-a">度高</button>
+      <button class="tab-btn" data-tab="station-b">磅重</button>
       <button class="tab-btn" data-tab="station-d">Wattbike 測試</button>
       <button class="tab-btn" data-tab="history">運動員檔案</button>
       <button class="tab-btn" data-tab="admin" id="admin-tab-btn">管理</button>

@@ -307,7 +307,7 @@ tr:hover td { background: #f8fafc; }
 .modal-body { padding: 18px; overflow-y: auto; }
 
 /* Progress Dashboard */
-.pipeline { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
+.pipeline { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
 .pipe-card {
   background: #fff; border: 2px solid #e2e8f0; border-radius: 12px; padding: 10px 12px;
   text-align: left; cursor: pointer; box-shadow: var(--shadow); font: inherit; color: inherit;
@@ -334,8 +334,41 @@ tr:hover td { background: #f8fafc; }
 /* Height / weight entry pages: athlete list + entry panel */
 .pick-list { max-height: 70vh; overflow-y: auto; }
 
+/* Busy anti-double-click state */
+.btn.is-busy { opacity: 0.72; pointer-events: none; cursor: wait; }
+
+/* Collapsible Wattbike testing cards & Ready-to-Test selector */
+.ready-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px; }
+.ready-chip {
+  background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 10px; padding: 9px 11px;
+  text-align: left; cursor: pointer; font: inherit; color: var(--text);
+  display: flex; flex-direction: column; gap: 2px; transition: background 0.12s ease, border-color 0.12s ease;
+}
+.ready-chip:hover { background: #dcfce7; border-color: #16a34a; }
+.ready-chip .sub { font-size: 12px; color: var(--muted); }
+
+.bike-card.collapsed .bike-body { display: none; }
+.bike-head { flex-wrap: wrap; }
+.bike-head-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.collapse-btn {
+  border: 1px solid rgba(255,255,255,0.3); background: rgba(255,255,255,0.12); color: #fff;
+  border-radius: 7px; padding: 3px 8px; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.scope-toggle { display: inline-flex; background: #e2e8f0; border-radius: 10px; padding: 3px; gap: 3px; }
+.scope-toggle button {
+  border: none; background: transparent; border-radius: 8px; padding: 6px 12px; font-size: 13px;
+  font-weight: 700; color: var(--muted); cursor: pointer;
+}
+.scope-toggle button.active { background: #fff; color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+
+.testing-pill {
+  border-radius: 10px; padding: 10px 12px; border: 1.5px solid #bae6fd; background: #f0f9ff;
+  text-align: left; cursor: pointer; font: inherit; color: inherit; display: flex; flex-direction: column; gap: 3px;
+}
+.testing-pill.resting { border-color: #fcd34d; background: #fffbeb; }
+
 @media (max-width: 1100px) {
-  .pipeline { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pipeline { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
   .entry-panel { order: -1; }

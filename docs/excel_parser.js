@@ -171,6 +171,7 @@ window.WattbikeExcel = {
     const matrix = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
     const stages = [];
     const errors = [];
+    const usedKeys = new Set();
 
     for (let r = 1; r < matrix.length; r++) {
       const line = matrix[r];
@@ -191,11 +192,16 @@ window.WattbikeExcel = {
       else if (rawRule.includes("free") || rawRule.includes("自選")) resistance_rule = "free";
 
       const idx = stages.length + 1;
-      const stage_key = workSec <= 15 ? `10s_${idx}` : workSec <= 90 ? "1min" : "5min";
+      const rule_stage_key = workSec <= 15 ? "10s" : workSec <= 90 ? "1min" : "5min";
+      let stage_key = workSec <= 15 ? `10s_${idx}` : workSec <= 90 ? "1min" : "5min";
+      if (usedKeys.has(stage_key)) {
+        stage_key = `${stage_key}_${idx}`;
+      }
+      usedKeys.add(stage_key);
       stages.push({
         stage_order: idx,
         stage_key,
-        rule_stage_key: stage_key,
+        rule_stage_key,
         stage_name: name,
         work_duration_sec: workSec,
         rest_after_sec: Number.isNaN(restSec) ? 0 : restSec,

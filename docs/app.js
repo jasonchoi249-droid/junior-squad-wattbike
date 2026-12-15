@@ -35,10 +35,9 @@ const STATUS_LABELS = {
 };
 
 const PROGRESS_GROUPS = [
-  { key: "need_height", label: "待度高・坐高", color: "#334155", match: (a) => a.flow_status === "scheduled" },
-  { key: "need_weight", label: "待磅重", color: "#1d4ed8", match: (a) => a.flow_status === "height_done" },
-  { key: "ready", label: "可上機", color: "#b45309", match: (a) => ["weight_done", "room_ready"].includes(a.flow_status) },
-  { key: "testing", label: "測試中", color: "#0e7490", match: (a) => a.flow_status === "testing" },
+  { key: "need_measure", label: "未度高 / 磅重", color: "#334155", match: (a) => a.needs_anthropometry && a.flow_status !== "dns" && a.flow_status !== "dnf" && a.exec_status !== "completed" },
+  { key: "not_tested", label: "未測試", color: "#b45309", match: (a) => a.is_ready_to_test },
+  { key: "testing", label: "目前測試中", color: "#0e7490", match: (a) => a.flow_status === "testing" },
   { key: "completed", label: "已完成", color: "#15803d", match: (a) => a.flow_status === "completed" },
   { key: "out", label: "缺席 / 中止", color: "#b91c1c", match: (a) => ["dns", "dnf"].includes(a.flow_status) },
 ];
@@ -47,6 +46,7 @@ const state = {
   token: localStorage.getItem("wb_ghp_token") || "",
   user: null,
   sessions: [],
+  allSessions: [],
   currentSessionId: Number(localStorage.getItem("wb_ghp_session_id")) || null,
   board: null,
   activeTab: "dashboard",
@@ -55,13 +55,15 @@ const state = {
   searchText: "",
   selectedAthleteA: null,
   selectedAthleteB: null,
-  visibleBikes: JSON.parse(localStorage.getItem("wb_ghp_visible_bikes") || "[1,2,3,4,5,6]"),
+  testingScope: "mine",
+  collapsedExecs: {},
   selectedStagePerExec: {},
   stageDrafts: JSON.parse(localStorage.getItem(STAGE_DRAFTS_KEY) || "{}"),
   offlineQueue: JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || "[]"),
   soundEnabled: true,
   alertedTimers: new Set(),
   athletesAll: [],
+  inFlightWrites: 0,
 };
 
 // ---------------- Utilities ----------------
@@ -170,6 +172,29 @@ async function gasApi(action, payload = {}) {
   return data;
 }
 
+async function withBusy(btn, busyText, fn) {
+  if (btn && btn.dataset.busy === "1") return;
+  const origText = btn ? btn.textContent : "";
+  if (btn) {
+    btn.dataset.busy = "1";
+    btn.disabled = true;
+    btn.classList.add("is-busy");
+    if (busyText) btn.textContent = busyText;
+  }
+  state.inFlightWrites += 1;
+  try {
+    return await fn();
+  } finally {
+    state.inFlightWrites = Math.max(0, state.inFlightWrites - 1);
+    if (btn) {
+      btn.dataset.busy = "0";
+      btn.disabled = false;
+      btn.classList.remove("is-busy");
+      if (busyText && btn.isConnected) btn.textContent = origText;
+    }
+  }
+}
+
 function isUserActivelyTyping() {
   const el = document.activeElement;
   return Boolean(el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) && el.closest("#main-content"));
@@ -214,7 +239,6 @@ async function enterApp() {
   const isAdmin = state.user.role === "admin";
   document.getElementById("user-display-name").textContent = state.user.display_name;
   document.getElementById("user-role-badge").textContent = isAdmin ? "管理員" : "教練";
-  document.getElementById("change-pw-btn").classList.toggle("hidden", !isAdmin);
   document.getElementById("admin-tab-btn").classList.toggle("hidden", !isAdmin);
   document.getElementById("default-pw-banner").classList.add("hidden");
   if (!isAdmin && state.activeTab === "admin") state.activeTab = "dashboard";
@@ -227,7 +251,11 @@ async function enterApp() {
 
 async function loadSessions() {
   const res = await gasApi("list_sessions");
-  state.sessions = res.sessions || [];
+  state.allSessions = res.sessions || [];
+  state.sessions = state.allSessions.filter((s) => s.status !== "archived");
+  if (!state.sessions.length && state.allSessions.length) {
+    state.sessions = [state.allSessions[0]];
+  }
   if (!state.currentSessionId || !state.sessions.some((s) => s.id === state.currentSessionId)) {
     const active = state.sessions.find((s) => s.status === "active") || state.sessions[0];
     state.currentSessionId = active ? active.id : null;
@@ -241,11 +269,17 @@ async function loadSessions() {
 
 async function loadBoard() {
   if (!state.currentSessionId) return;
-  state.board = await gasApi("get_board", { session_id: state.currentSessionId });
   const badge = document.getElementById("ws-badge");
-  if (badge) {
-    badge.className = "badge badge-live";
-    badge.textContent = "● Google Sheets 同步";
+  try {
+    state.board = await gasApi("get_board", { session_id: state.currentSessionId });
+    if (badge) badge.classList.add("hidden");
+  } catch (err) {
+    if (badge) {
+      badge.className = "badge badge-offline";
+      badge.textContent = "○ 同步異常";
+      badge.classList.remove("hidden");
+    }
+    throw err;
   }
 }
 
@@ -314,10 +348,11 @@ function restoreStatusFor(a) {
 
 function athleteProgressMeta(a) {
   const parts = [`身高 ${a.height_cm ?? "-"} / 坐高 ${a.sitting_height_cm ?? "-"} cm`, `體重 <b>${a.weight_kg ?? "-"}</b> kg`];
-  if (a.flow_status === "testing" && a.bike_station_no) {
+  if (a.flow_status === "testing") {
     const resting = a.stage_results.find((s) => s.stage_status === "resting");
     const done = a.stage_results.filter((s) => s.stage_status === "completed").length;
-    let txt = `<b>Bike #${a.bike_station_no}</b> (${esc(a.bike_model)}) · 已完成 ${done}/4 段`;
+    const total = state.board?.stages?.length || 4;
+    let txt = `<b>${esc(a.active_coach_name || "教練")}</b> · ${esc(a.bike_model)} · ${done}/${total} 段`;
     if (resting?.rest_ends_at) {
       txt += ` · <span class="badge badge-warn" data-countdown-ends="${esc(resting.rest_ends_at)}">休 ${formatSeconds(secondsUntil(resting.rest_ends_at))}</span>`;
     }
@@ -341,6 +376,8 @@ function renderDashboard(container) {
   const activeGroup = PROGRESS_GROUPS.find((g) => g.key === state.dashGroup);
   const filtered = getFilteredAthletes().filter((a) => !activeGroup || activeGroup.match(a));
   const batches = state.board.batches || [];
+  const activeTesting = list.filter((a) => a.flow_status === "testing");
+  const totalStages = state.board.stages?.length || 4;
 
   const batchBlocks = batches
     .map((b) => {
@@ -356,20 +393,29 @@ function renderDashboard(container) {
             <span style="font-size:13px; font-weight:700; color:#475569;">完成 ${done} / ${all.length}</span>
           </div>
           <div class="progress-track" style="margin:8px 0 4px;"><div class="progress-fill" style="width:${bPct}%;"></div></div>
-          ${members.map((a) => `
-            <div class="ath-line">
-              <div class="who"><b>#${esc(a.squad_code)} ${esc(a.name)}</b>${a.english_name ? ` <small style="color:#475569;">${esc(a.english_name)}</small>` : ""} <small style="color:#64748b;">${esc(a.gender)} · ${esc(a.squad_group)}</small></div>
-              <div class="meta">${athleteProgressMeta(a)}</div>
-              <div class="act">
-                <span class="status-chip st-${esc(a.flow_status)}">${STATUS_LABELS[a.flow_status] || a.flow_status}</span>
-                ${state.user?.role === "admin" && ["scheduled", "height_done", "weight_done", "room_ready"].includes(a.flow_status)
-                  ? `<button type="button" class="btn btn-outline btn-sm" data-mark-dns="${a.athlete_id}">缺席</button>`
-                  : state.user?.role === "admin" && a.flow_status === "dns"
-                    ? `<button type="button" class="btn btn-outline btn-sm" data-undo-dns="${a.athlete_id}:${restoreStatusFor(a)}">取消缺席</button>`
-                    : ""}
+          ${members.map((a) => {
+            let chipLabel = STATUS_LABELS[a.flow_status] || a.flow_status;
+            let chipClass = `st-${esc(a.flow_status)}`;
+            if (a.needs_anthropometry && a.flow_status !== "dns" && a.flow_status !== "dnf" && a.flow_status !== "completed") {
+              chipLabel = a.height_cm == null ? "未度高" : "未磅重";
+            } else if (a.is_ready_to_test) {
+              chipLabel = "未測試 (已就緒)";
+            }
+            return `
+              <div class="ath-line">
+                <div class="who"><b>#${esc(a.squad_code)} ${esc(a.name)}</b>${a.english_name ? ` <small style="color:#475569;">${esc(a.english_name)}</small>` : ""} <small style="color:#64748b;">${esc(a.gender)} · ${esc(a.squad_group)}</small></div>
+                <div class="meta">${athleteProgressMeta(a)}</div>
+                <div class="act">
+                  <span class="status-chip ${chipClass}">${chipLabel}</span>
+                  ${state.user?.role === "admin" && ["scheduled", "height_done", "weight_done", "room_ready"].includes(a.flow_status)
+                    ? `<button type="button" class="btn btn-outline btn-sm" data-mark-dns="${a.athlete_id}">缺席</button>`
+                    : state.user?.role === "admin" && a.flow_status === "dns"
+                      ? `<button type="button" class="btn btn-outline btn-sm" data-undo-dns="${a.athlete_id}:${restoreStatusFor(a)}">取消缺席</button>`
+                      : ""}
+                </div>
               </div>
-            </div>
-          `).join("")}
+            `;
+          }).join("")}
         </div>
       `;
     })
@@ -397,29 +443,30 @@ function renderDashboard(container) {
 
     <div class="card" style="margin-bottom:12px;">
       <div class="row-between" style="margin-bottom:8px;">
-        <h3 style="margin:0;">單車機台即時狀況</h3>
-        <span style="font-size:12px; color:#64748b;">點擊機台前往 Wattbike 測試頁</span>
+        <h3 style="margin:0;">目前測試中名單 (${activeTesting.length})</h3>
+        <button type="button" class="btn btn-outline btn-sm" data-goto-bikes="1">前往 Wattbike 測試 →</button>
       </div>
-      <div class="bike-strip">
-        ${state.board.bikes.map((b) => {
-          const occ = b.occupied_by;
-          if (!occ) {
-            return `<button type="button" class="bike-mini free" data-goto-bikes="1"><b>Bike #${b.bike_no}</b><div style="font-size:12px;">${esc(b.default_model)} · 空閒</div></button>`;
-          }
-          const resting = occ.stage_results.find((s) => s.stage_status === "resting");
-          const cur = state.board.stages.find((s) => Number(s.stage_order) === occ.current_stage_order);
-          const done = occ.stage_results.filter((s) => s.stage_status === "completed").length;
-          return `
-            <button type="button" class="bike-mini ${resting ? "rest" : "busy"}" data-goto-bikes="1">
-              <b>Bike #${b.bike_no}</b> <small>${esc(occ.bike_model)}</small>
-              <div style="font-size:13px; font-weight:700;">${esc(occ.name)}</div>
-              <div style="font-size:12px;">${resting?.rest_ends_at
-                ? `<span data-countdown-ends="${esc(resting.rest_ends_at)}">休 ${formatSeconds(secondsUntil(resting.rest_ends_at))}</span>`
-                : `${esc(cur?.stage_name || "")}`} · ${done}/4</div>
-            </button>
-          `;
-        }).join("")}
-      </div>
+      ${activeTesting.length ? `
+        <div class="bike-strip">
+          ${activeTesting.map((a) => {
+            const resting = a.stage_results.find((s) => s.stage_status === "resting");
+            const cur = state.board.stages.find((s) => Number(s.stage_order) === a.current_stage_order);
+            const done = a.stage_results.filter((s) => s.stage_status === "completed").length;
+            return `
+              <button type="button" class="testing-pill ${resting ? "resting" : ""}" data-goto-bikes="1">
+                <div class="row-between" style="width:100%;">
+                  <b>#${esc(a.squad_code)} ${esc(a.name)}</b>
+                  <small class="badge st-scheduled">${esc(a.bike_model)}</small>
+                </div>
+                <div style="font-size:12px; color:#475569;">教練：<b>${esc(a.active_coach_name || "未指定")}</b></div>
+                <div style="font-size:12px;">${resting?.rest_ends_at
+                  ? `<span data-countdown-ends="${esc(resting.rest_ends_at)}">休 ${formatSeconds(secondsUntil(resting.rest_ends_at))}</span>`
+                  : `${esc(cur?.stage_name || "")}`} · ${done}/${totalStages}</div>
+              </button>
+            `;
+          }).join("")}
+        </div>
+      ` : `<div style="font-size:13px; color:#64748b;">目前未有運動員進行中（尚有 <b>${groupCounts.not_tested}</b> 人已完成度高・磅重等待測試）</div>`}
     </div>
 
     ${renderFilterBar()}
@@ -451,7 +498,7 @@ function renderDashboard(container) {
   });
 }
 
-// ---------------- Tab 2: Height + Sitting Height ----------------
+// ---------------- Tab 2: Height + Sitting Height (度高) ----------------
 function renderStationA(container) {
   const list = getFilteredAthletes();
   const sel = list.find((a) => a.athlete_id === state.selectedAthleteA) || state.board.athletes.find((a) => a.athlete_id === state.selectedAthleteA) || list[0];
@@ -462,16 +509,16 @@ function renderStationA(container) {
     <div class="grid-2">
       <div class="card stack-sm pick-list">
         <div class="row-between">
-          <h3 style="margin:0;">度高・坐高</h3>
-          <span class="badge st-height_done">待量度 ${list.filter((a) => a.height_cm == null).length} 人</span>
+          <h3 style="margin:0;">度高</h3>
+          <span class="badge st-height_done">待量度 ${list.filter((a) => a.height_cm == null || a.sitting_height_cm == null).length} 人</span>
         </div>
         ${list.map((a) => `
           <button type="button" class="athlete-row-btn ${sel?.athlete_id === a.athlete_id ? "selected" : ""}" data-pick-a="${a.athlete_id}">
             <div>
-              <div><b>${esc(a.squad_code)} ${esc(a.name)}</b> <small style="color:#64748b;">(${esc(a.batch_name || "")} ${esc(a.scheduled_time || "")})</small></div>
+              <div><b>#${esc(a.squad_code)} ${esc(a.name)}</b> <small style="color:#64748b;">(${esc(a.batch_name || "")} ${esc(a.scheduled_time || "")})</small></div>
               <div style="font-size:12px; color:#475569;">身高: ${a.height_cm ?? "未輸入"} cm ｜ 坐高: ${a.sitting_height_cm ?? "未輸入"} cm</div>
             </div>
-            <span class="status-chip ${a.height_cm != null ? "st-completed" : "st-scheduled"}">${a.height_cm != null ? "已量度" : "待量度"}</span>
+            <span class="status-chip ${a.height_cm != null && a.sitting_height_cm != null ? "st-completed" : "st-scheduled"}">${a.height_cm != null && a.sitting_height_cm != null ? "已量度" : "待量度"}</span>
           </button>
         `).join("")}
       </div>
@@ -480,7 +527,7 @@ function renderStationA(container) {
         ${sel ? `
           <div class="row-between">
             <div>
-              <h2 style="margin:0;">${esc(sel.name)} <small style="color:#64748b;">${esc(sel.squad_code)}</small></h2>
+              <h2 style="margin:0;">${esc(sel.name)} <small style="color:#64748b;">#${esc(sel.squad_code)}</small></h2>
               <div style="font-size:13px; color:#475569;">${esc(sel.gender)} ｜ ${esc(sel.squad_group)} ｜ ${esc(sel.batch_name || "")} ${esc(sel.scheduled_time || "")}</div>
             </div>
             <span class="status-chip st-${esc(sel.flow_status)}">${STATUS_LABELS[sel.flow_status]}</span>
@@ -491,10 +538,10 @@ function renderStationA(container) {
               <input id="inp-height" class="input-lg" type="number" step="0.1" inputmode="decimal" value="${sel.height_cm ?? ""}" placeholder="例如 172.5" required />
             </label>
             <label class="field">
-              <span>90° 坐高 Sitting Height (cm) — 只供紀錄及成長追蹤，不顯示於測試機台</span>
+              <span>90° 坐高 Sitting Height (cm) — 只供紀錄，不顯示於測試頁</span>
               <input id="inp-sitting" class="input-lg" type="number" step="0.1" inputmode="decimal" value="${sel.sitting_height_cm ?? ""}" placeholder="例如 90.2" required />
             </label>
-            <button type="submit" class="btn btn-primary btn-lg">儲存身高及坐高 (並跳至下一位)</button>
+            <button type="submit" id="save-height-btn" class="btn btn-primary btn-lg">儲存身高及坐高 (並跳至下一位)</button>
           </form>
         ` : `<p>沒有符合篩選條件的運動員</p>`}
       </div>
@@ -510,61 +557,64 @@ function renderStationA(container) {
   if (form && sel) {
     form.onsubmit = async (e) => {
       e.preventDefault();
-      const payload = {
-        session_id: state.currentSessionId,
-        athlete_id: sel.athlete_id,
-        height_cm: Number(document.getElementById("inp-height").value),
-        sitting_height_cm: Number(document.getElementById("inp-sitting").value),
-        expected_version: sel.measurement_version ?? 1,
-      };
-      try {
-        await gasApi("save_height", payload);
-        toast(`已儲存 ${sel.name} 身高及坐高`, "ok");
-        await loadBoard();
-        const nextPending = state.board.athletes.find((a) => a.height_cm == null && (state.batchFilter === "ALL" || String(a.batch_id) === state.batchFilter));
-        if (nextPending) state.selectedAthleteA = nextPending.athlete_id;
-        renderStationA(container);
-      } catch (err) {
-        if (err.status === 409) {
-          toast(err.message, "err");
+      const saveBtn = document.getElementById("save-height-btn");
+      await withBusy(saveBtn, "儲存中...", async () => {
+        const payload = {
+          session_id: state.currentSessionId,
+          athlete_id: sel.athlete_id,
+          height_cm: Number(document.getElementById("inp-height").value),
+          sitting_height_cm: Number(document.getElementById("inp-sitting").value),
+          expected_version: sel.measurement_version ?? 1,
+        };
+        try {
+          await gasApi("save_height", payload);
+          toast(`已儲存 ${sel.name} 身高及坐高`, "ok");
           await loadBoard();
+          const nextPending = state.board.athletes.find((a) => (a.height_cm == null || a.sitting_height_cm == null) && (state.batchFilter === "ALL" || String(a.batch_id) === state.batchFilter));
+          if (nextPending) state.selectedAthleteA = nextPending.athlete_id;
           renderStationA(container);
-        } else if (!navigator.onLine || err.message.includes("Failed to fetch")) {
-          queueOffline("save_height", payload);
-          toast("網絡離線，已暫存至本地待自動同步", "info");
-        } else {
-          toast(err.message, "err");
+        } catch (err) {
+          if (err.status === 409) {
+            toast(err.message, "err");
+            await loadBoard();
+            renderStationA(container);
+          } else if (!navigator.onLine || err.message.includes("Failed to fetch")) {
+            queueOffline("save_height", payload);
+            toast("網絡離線，已暫存至本地待自動同步", "info");
+          } else {
+            toast(err.message, "err");
+          }
         }
-      }
+      });
     };
   }
 }
 
-// ---------------- Tab 3: Weight + Auto Resistance ----------------
+// ---------------- Tab 3: Weight (磅重 — 極簡無配阻顯示) ----------------
 function renderStationB(container) {
-  const list = getFilteredAthletes();
+  const list = [...getFilteredAthletes()].sort((a, b) => {
+    const rank = (x) => (x.weight_kg == null && x.height_cm != null ? 0 : x.weight_kg == null ? 1 : 2);
+    return rank(a) - rank(b);
+  });
   const sel = list.find((a) => a.athlete_id === state.selectedAthleteB) || state.board.athletes.find((a) => a.athlete_id === state.selectedAthleteB) || list[0];
   if (sel) state.selectedAthleteB = sel.athlete_id;
-
-  const matrix = sel?.resistance_matrix || { Pro: {}, Trainer: {} };
-  const hasWeight = sel?.weight_kg != null;
 
   container.innerHTML = `
     ${renderFilterBar()}
     <div class="grid-2">
       <div class="card stack-sm pick-list">
         <div class="row-between">
-          <h3 style="margin:0;">磅重・配阻</h3>
+          <h3 style="margin:0;">磅重</h3>
           <span class="badge st-weight_done">待磅重 ${list.filter((a) => a.weight_kg == null).length} 人</span>
         </div>
         ${list.map((a) => `
           <button type="button" class="athlete-row-btn ${sel?.athlete_id === a.athlete_id ? "selected" : ""}" data-pick-b="${a.athlete_id}">
             <div>
-              <div><b>${esc(a.squad_code)} ${esc(a.name)}</b> <small>(${esc(a.gender)})</small></div>
-              <div style="font-size:12px; color:#475569;">身高: ${a.height_cm ?? "-"} cm ｜ 體重: <b>${a.weight_kg ?? "待磅重"} kg</b></div>
+              <div><b>#${esc(a.squad_code)} ${esc(a.name)}</b> <small>(${esc(a.gender)})</small></div>
+              <div style="font-size:12px; color:#475569;">身高: ${a.height_cm ?? "未度高"} cm ｜ 體重: <b>${a.weight_kg ?? "待磅重"} kg</b></div>
             </div>
             <span class="status-chip ${a.weight_kg != null ? "st-completed" : a.height_cm != null ? "st-height_done" : "st-scheduled"}">
-              ${a.weight_kg != null ? "已配阻" : a.height_cm != null ? "已度高・待磅重" : "未度高"}
+              ${a.weight_kg != null ? "已磅重" : a.height_cm != null ? "已度高・待磅重" : "未度高"}
             </span>
           </button>
         `).join("")}
@@ -574,45 +624,19 @@ function renderStationB(container) {
         ${sel ? `
           <div class="row-between">
             <div>
-              <h2 style="margin:0;">${esc(sel.name)} <small style="color:#64748b;">${esc(sel.squad_code)} (${esc(sel.gender)})</small></h2>
+              <h2 style="margin:0;">${esc(sel.name)} <small style="color:#64748b;">#${esc(sel.squad_code)} (${esc(sel.gender)})</small></h2>
               <div style="font-size:13px; color:#475569;">${esc(sel.squad_group)} ｜ 身高：${sel.height_cm ?? "未量度"} cm</div>
             </div>
             <span class="status-chip st-${esc(sel.flow_status)}">${STATUS_LABELS[sel.flow_status]}</span>
           </div>
 
-          <form id="station-b-form" class="stack-sm">
+          <form id="station-b-form" class="stack-md">
             <label class="field">
               <span>實測體重 Weight (kg)</span>
               <input id="inp-weight" class="input-lg" type="number" step="0.1" inputmode="decimal" value="${sel.weight_kg ?? ""}" placeholder="例如 56.4" required />
             </label>
-            <button type="submit" class="btn btn-primary btn-lg">儲存體重並計算風門 / 阻力</button>
+            <button type="submit" id="save-weight-btn" class="btn btn-primary btn-lg">儲存體重 (並跳至下一位)</button>
           </form>
-
-          <div class="stack-sm">
-            <div style="font-weight:700; font-size:14px;">自動配對建議設定（依體重四捨五入至整數 kg${matrix.rounded_weight_kg != null ? `：${sel.weight_kg} → <b>${matrix.rounded_weight_kg} kg</b>` : ""}）：</div>
-            ${["Pro", "Trainer"].map((model) => `
-              <div class="res-box ${model === "Pro" ? "res-box-pro" : "res-box-trainer"}">
-                <div class="row-between">
-                  <b>Wattbike ${model}</b>
-                  <small>${hasWeight ? `${sel.gender} · 四捨五入 ${matrix.rounded_weight_kg} kg` : "輸入體重後顯示"}</small>
-                </div>
-                <div class="res-grid" style="grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));">
-                  ${(state.board.stages || []).map((st) => {
-                    const rule = matrix[model]?.[st.stage_key];
-                    let valTxt = "-";
-                    if (rule?.mode === "free") valTxt = "自選阻力";
-                    else if (rule && rule.air_brake != null) valTxt = `風 ${rule.air_brake} / 阻 ${rule.magnet_brake}`;
-                    return `
-                      <div class="res-pill">
-                        <div class="lbl">${esc(st.stage_name)}${rule?.mode === "table+1" ? " (+1)" : ""}</div>
-                        <div class="num" style="font-size:15px;">${valTxt}</div>
-                      </div>
-                    `;
-                  }).join("")}
-                </div>
-              </div>
-            `).join("")}
-          </div>
         ` : `<p>沒有符合篩選條件的運動員</p>`}
       </div>
     </div>
@@ -627,115 +651,159 @@ function renderStationB(container) {
   if (form && sel) {
     form.onsubmit = async (e) => {
       e.preventDefault();
-      const weight_kg = Number(document.getElementById("inp-weight").value);
-      const payload = {
-        session_id: state.currentSessionId,
-        athlete_id: sel.athlete_id,
-        weight_kg,
-        expected_version: sel.measurement_version ?? 1,
-      };
-      try {
-        await gasApi("save_weight", payload);
-        toast(`已儲存 ${sel.name} 體重 (${weight_kg} kg) 並完成配阻`, "ok");
-        await loadBoard();
-        renderStationB(container);
-      } catch (err) {
-        if (err.status === 409) {
-          toast(err.message, "err");
+      const saveBtn = document.getElementById("save-weight-btn");
+      await withBusy(saveBtn, "儲存中...", async () => {
+        const weight_kg = Number(document.getElementById("inp-weight").value);
+        const payload = {
+          session_id: state.currentSessionId,
+          athlete_id: sel.athlete_id,
+          weight_kg,
+          expected_version: sel.measurement_version ?? 1,
+        };
+        try {
+          await gasApi("save_weight", payload);
+          toast(`已儲存 ${sel.name} 體重 (${weight_kg} kg)`, "ok");
           await loadBoard();
+          const nextPending = state.board.athletes.find((a) => a.weight_kg == null && a.height_cm != null && (state.batchFilter === "ALL" || String(a.batch_id) === state.batchFilter))
+            || state.board.athletes.find((a) => a.weight_kg == null && (state.batchFilter === "ALL" || String(a.batch_id) === state.batchFilter));
+          if (nextPending) state.selectedAthleteB = nextPending.athlete_id;
           renderStationB(container);
-        } else if (!navigator.onLine || err.message.includes("Failed to fetch")) {
-          queueOffline("save_weight", payload);
-          toast("網絡離線，體重已暫存等待同步", "info");
-        } else {
-          toast(err.message, "err");
+        } catch (err) {
+          if (err.status === 409) {
+            toast(err.message, "err");
+            await loadBoard();
+            renderStationB(container);
+          } else if (!navigator.onLine || err.message.includes("Failed to fetch")) {
+            queueOffline("save_weight", payload);
+            toast("網絡離線，體重已暫存等待同步", "info");
+          } else {
+            toast(err.message, "err");
+          }
         }
-      }
+      });
     };
   }
 }
 
-// ---------------- Tab 4: Wattbike Multi-Bike Testing ----------------
+// ---------------- Tab 4: Wattbike Testing (Ready Queue + Collapsible Cards) ----------------
 function renderStationD(container) {
-  const bikes = state.board.bikes;
-  const stagesMeta = state.board.stages;
-  const assignable = state.board.athletes.filter(
-    (a) => a.flow_status !== "completed" && a.flow_status !== "dnf" && a.flow_status !== "dns"
-  );
-  const visible = bikes.filter((b) => state.visibleBikes.includes(b.bike_no));
+  const stagesMeta = state.board.stages || [];
+  const allFiltered = getFilteredAthletes();
+  const readyList = allFiltered.filter((a) => a.is_ready_to_test);
+  const allTesting = state.board.athletes.filter((a) => a.exec_status === "in_progress");
+  const myTesting = allTesting.filter((a) => a.active_coach_id === state.user?.id);
+  const shownTesting = state.testingScope === "all" ? allTesting : (myTesting.length || state.testingScope === "mine" ? myTesting : allTesting);
 
   container.innerHTML = `
-    <div class="card row-between" style="margin-bottom:14px;">
-      <div class="row-wrap">
-        <b>顯示機台（勾選自己負責的單車）：</b>
-        ${bikes.map((b) => `
-          <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; cursor:pointer; padding:4px 8px; background:#f1f5f9; border-radius:8px;">
-            <input type="checkbox" data-toggle-bike="${b.bike_no}" ${state.visibleBikes.includes(b.bike_no) ? "checked" : ""} />
-            Bike #${b.bike_no}
-          </label>
-        `).join("")}
+    ${renderFilterBar()}
+
+    <div class="card stack-sm" style="margin-bottom:14px;">
+      <div class="row-between">
+        <div>
+          <h3 style="margin:0;">已準備好測試（已完成度高・坐高及磅重：${readyList.length} 人）</h3>
+          <div style="font-size:12px; color:#64748b;">點選運動員並選擇 Wattbike Pro / Trainer 即開始測試</div>
+        </div>
       </div>
-      <button type="button" class="btn btn-outline btn-sm" id="refresh-bikes-btn">↻ 同步室況</button>
+      ${readyList.length ? `
+        <div class="ready-grid">
+          ${readyList.map((a) => `
+            <button type="button" class="ready-chip" data-pick-ready="${a.athlete_id}">
+              <b>#${esc(a.squad_code)} ${esc(a.name)}</b>
+              <span class="sub">${esc(a.batch_name || "")} ${esc(a.scheduled_time || "")} · ${esc(a.gender)} · <b>${a.weight_kg} kg</b></span>
+            </button>
+          `).join("")}
+        </div>
+      ` : `<div style="font-size:13px; color:#64748b;">目前沒有已就緒的待測運動員（須先完成「度高」及「磅重」）。</div>`}
     </div>
 
-    <div class="grid-bikes">
-      ${visible.map((b) => renderBikeCard(b, stagesMeta, assignable)).join("")}
+    <div class="row-between" style="margin-bottom:10px;">
+      <div class="scope-toggle">
+        <button type="button" class="${state.testingScope === "mine" ? "active" : ""}" data-scope="mine">我負責緊 (${myTesting.length})</button>
+        <button type="button" class="${state.testingScope === "all" ? "active" : ""}" data-scope="all">全部測試中 (${allTesting.length})</button>
+      </div>
+      <div class="row-wrap">
+        <button type="button" class="btn btn-outline btn-sm" id="collapse-all-btn">全部收合</button>
+        <button type="button" class="btn btn-outline btn-sm" id="expand-all-btn">全部展開</button>
+      </div>
     </div>
+
+    ${shownTesting.length ? `
+      <div class="grid-bikes">
+        ${shownTesting.map((occ) => renderTestingCard(occ, stagesMeta)).join("")}
+      </div>
+    ` : `
+      <div class="card" style="color:#64748b;">
+        ${state.testingScope === "mine" && allTesting.length > 0
+          ? `你目前未開啟測試卡片（場內尚有 <b>${allTesting.length}</b> 位運動員由其他教練測試中，可切換「全部測試中」查看）。`
+          : `目前未有測試中運動員，請從上方「已準備好測試」名單點選運動員開始。`}
+      </div>
+    `}
   `;
 
-  container.querySelectorAll("[data-toggle-bike]").forEach((chk) => {
-    chk.onchange = () => {
-      const no = Number(chk.dataset.toggleBike);
-      if (chk.checked) { if (!state.visibleBikes.includes(no)) state.visibleBikes.push(no); }
-      else { state.visibleBikes = state.visibleBikes.filter((x) => x !== no); }
-      state.visibleBikes.sort((a, b) => a - b);
-      localStorage.setItem("wb_ghp_visible_bikes", JSON.stringify(state.visibleBikes));
-      renderStationD(container);
+  bindFilterBarEvents();
+
+  container.querySelectorAll("[data-pick-ready]").forEach((btn) => {
+    btn.onclick = () => {
+      const ath = state.board.athletes.find((a) => a.athlete_id === Number(btn.dataset.pickReady));
+      if (ath) openStartModelModal(ath, container);
     };
   });
 
-  document.getElementById("refresh-bikes-btn").onclick = async () => { await loadBoard(); renderStationD(container); };
-  bindBikeCardEvents(container);
+  container.querySelectorAll("[data-scope]").forEach((btn) => {
+    btn.onclick = () => { state.testingScope = btn.dataset.scope; renderStationD(container); };
+  });
+
+  document.getElementById("collapse-all-btn").onclick = () => {
+    shownTesting.forEach((o) => { state.collapsedExecs[o.execution_id] = true; });
+    renderStationD(container);
+  };
+  document.getElementById("expand-all-btn").onclick = () => {
+    shownTesting.forEach((o) => { state.collapsedExecs[o.execution_id] = false; });
+    renderStationD(container);
+  };
+
+  bindTestingCardEvents(container);
 }
 
-function renderBikeCard(bike, stagesMeta, assignable) {
-  const occ = bike.occupied_by;
-  if (!occ) {
-    const sorted = [...assignable]
-      .filter((a) => a.exec_status !== "in_progress")
-      .sort((a, b) => {
-        const sc = (x) => (x.flow_status === "weight_done" ? 0 : x.flow_status === "height_done" ? 1 : 2);
-        return sc(a) - sc(b);
-      });
-
-    return `
-      <div class="bike-card">
-        <div class="bike-head">
-          <div><b>Bike #${bike.bike_no}</b> · <small>空閒機台</small></div>
-          <span class="badge st-completed">準備就緒</span>
-        </div>
-        <div class="bike-body stack-md">
-          <div style="font-size:13px; color:#475569;">選擇已磅重運動員，開始既定測試（10s → R2m → 10s → R2m → 1m → R5m → 5m）：</div>
-          <label class="field">
-            <span>選擇運動員</span>
-            <select class="input" id="assign-ath-${bike.bike_no}">
-              <option value="">-- 請選擇運動員 --</option>
-              ${sorted.map((a) => `<option value="${a.athlete_id}">${esc(a.squad_code)} ${esc(a.name)} (${a.weight_kg ? a.weight_kg + "kg" : "未磅重"}) [${STATUS_LABELS[a.flow_status]}]</option>`).join("")}
-            </select>
-          </label>
-          <label class="field">
-            <span>本機台型號 (可隨時切換)</span>
-            <select class="input" id="assign-model-${bike.bike_no}">
-              <option value="Pro" ${bike.default_model === "Pro" ? "selected" : ""}>Wattbike Pro</option>
-              <option value="Trainer" ${bike.default_model === "Trainer" ? "selected" : ""}>Wattbike Trainer</option>
-            </select>
-          </label>
-          <button type="button" class="btn btn-primary btn-lg" data-start-bike="${bike.bike_no}">上機並載入既定測試</button>
-        </div>
+function openStartModelModal(ath, stationContainer) {
+  showModal(`開始 Wattbike 測試 — #${ath.squad_code} ${ath.name}`, `
+    <div class="stack-md">
+      <div style="font-size:14px; color:#475569;">
+        組別：<b>${esc(ath.batch_name || "")}</b> ｜ 性別：<b>${esc(ath.gender)}</b> ｜ 體重：<b>${ath.weight_kg} kg</b>
       </div>
-    `;
-  }
+      <div style="font-size:14px; font-weight:700;">請選擇此運動員使用的 Wattbike 型號：</div>
+      <div class="grid-2">
+        <button type="button" class="btn btn-primary btn-lg" data-choose-model="Pro">Wattbike Pro</button>
+        <button type="button" class="btn btn-success btn-lg" data-choose-model="Trainer">Wattbike Trainer</button>
+      </div>
+    </div>
+  `);
+  document.querySelectorAll("[data-choose-model]").forEach((btn) => {
+    btn.onclick = async () => {
+      const model = btn.dataset.chooseModel;
+      await withBusy(btn, "開啟中...", async () => {
+        try {
+          const res = await gasApi("assign_bike", {
+            session_id: state.currentSessionId,
+            athlete_id: ath.athlete_id,
+            bike_station_no: null,
+            bike_model: model,
+          });
+          state.collapsedExecs[res.execution_id] = false;
+          state.testingScope = "mine";
+          closeModal();
+          toast(`${ath.name} 已開始測試 (${model})`, "ok");
+          await loadBoard();
+          renderStationD(stationContainer);
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    };
+  });
+}
 
+function renderTestingCard(occ, stagesMeta) {
   const execId = occ.execution_id;
   const activeOrder = state.selectedStagePerExec[execId] || occ.current_stage_order || 1;
   const stMeta = stagesMeta.find((s) => Number(s.stage_order) === activeOrder) || stagesMeta[0];
@@ -751,10 +819,19 @@ function renderBikeCard(bike, stagesMeta, assignable) {
   const isResting = sr?.rest_started_at != null;
   const restRem = sr?.rest_ends_at ? secondsUntil(sr.rest_ends_at) : 0;
   const hasRestPhase = Number(stMeta.rest_after_sec) > 0;
+  const isCollapsed = Boolean(state.collapsedExecs[execId]);
+  const doneCount = occ.stage_results.filter((x) => x.stage_status === "completed").length;
+
+  // Keep latest active rest timer visible in header when collapsed
+  const activeRestStage = occ.stage_results.find((s) => s.stage_status === "resting" && s.rest_ends_at);
+  const headRestBadge = activeRestStage?.rest_ends_at
+    ? `<span class="badge badge-warn" data-countdown-ends="${esc(activeRestStage.rest_ends_at)}">休 ${formatSeconds(secondsUntil(activeRestStage.rest_ends_at))}</span>`
+    : `<span class="badge st-testing">${doneCount}/${stagesMeta.length} 段</span>`;
 
   let cardClass = "bike-card active";
-  if (isResting && hasRestPhase && restRem <= 0 && sr.stage_status !== "completed") cardClass = "bike-card rest-done";
-  else if (isResting && hasRestPhase && restRem <= 10) cardClass = "bike-card resting-urgent";
+  if (isCollapsed) cardClass += " collapsed";
+  if (isResting && hasRestPhase && restRem <= 0 && sr.stage_status !== "completed") cardClass += " rest-done";
+  else if (isResting && hasRestPhase && restRem <= 10) cardClass += " resting-urgent";
 
   const draftKey = `${execId}:${activeOrder}`;
   const draft = state.stageDrafts[draftKey] || {};
@@ -768,10 +845,20 @@ function renderBikeCard(bike, stagesMeta, assignable) {
   return `
     <div class="${cardClass}" data-exec-card="${esc(execId)}">
       <div class="bike-head">
-        <div><b>Bike #${bike.bike_no}</b> · <span>${esc(occ.squad_code)} <b>${esc(occ.name)}</b></span></div>
-        <div class="model-toggle">
-          <button type="button" class="${occ.bike_model === "Pro" ? "active" : ""}" data-switch-model="${esc(execId)}:Pro">Pro</button>
-          <button type="button" class="${occ.bike_model === "Trainer" ? "active" : ""}" data-switch-model="${esc(execId)}:Trainer">Trainer</button>
+        <div>
+          <b>#${esc(occ.squad_code)} ${esc(occ.name)}</b>
+          <div class="bike-head-meta">
+            <span>${esc(occ.bike_model)}</span>
+            <span>· 教練：${esc(occ.active_coach_name || "未認領")}</span>
+            ${headRestBadge}
+          </div>
+        </div>
+        <div class="row-wrap" style="gap:6px;">
+          <div class="model-toggle">
+            <button type="button" class="${occ.bike_model === "Pro" ? "active" : ""}" data-switch-model="${esc(execId)}:Pro">Pro</button>
+            <button type="button" class="${occ.bike_model === "Trainer" ? "active" : ""}" data-switch-model="${esc(execId)}:Trainer">Trainer</button>
+          </div>
+          <button type="button" class="collapse-btn" data-toggle-collapse="${esc(execId)}">${isCollapsed ? "展開 ▼" : "收合 ▲"}</button>
         </div>
       </div>
 
@@ -790,7 +877,7 @@ function renderBikeCard(bike, stagesMeta, assignable) {
         <div class="row-between" style="font-size:12px;">
           <span>負責教練：<b>${esc(occ.active_coach_name || "未認領")}</b></span>
           ${lockedByOther
-            ? `<button type="button" class="btn btn-warn btn-sm" data-takeover="${esc(execId)}:${bike.bike_no}:${occ.athlete_id}:${occ.bike_model}">接手機台</button>`
+            ? `<button type="button" class="btn btn-warn btn-sm" data-takeover-btn="1" data-exec-id="${esc(execId)}" data-athlete-id="${occ.athlete_id}" data-model="${esc(occ.bike_model)}">接手測試</button>`
             : `<span style="color:#15803d; font-weight:700;">● 可操作</span>`}
         </div>
 
@@ -851,43 +938,40 @@ function renderBikeCard(bike, stagesMeta, assignable) {
         `}
 
         <div class="row-between" style="padding-top:6px; border-top:1px solid #e2e8f0;">
-          <small style="color:#64748b;">已完成 ${occ.stage_results.filter((x) => x.stage_status === "completed").length} / 4 段</small>
-          <button type="button" class="btn btn-danger btn-sm" data-dnf-exec="${esc(execId)}">中止 (DNF)</button>
+          <small style="color:#64748b;">已完成 ${doneCount} / ${stagesMeta.length} 段</small>
+          <button type="button" class="btn btn-danger btn-sm" data-dnf-exec="${esc(execId)}" ${lockedByOther ? "disabled" : ""}>中止 (DNF)</button>
         </div>
       </div>
     </div>
   `;
 }
 
-function bindBikeCardEvents(container) {
-  container.querySelectorAll("[data-start-bike]").forEach((btn) => {
-    btn.onclick = async () => {
-      const bikeNo = Number(btn.dataset.startBike);
-      const athId = Number(document.getElementById(`assign-ath-${bikeNo}`).value);
-      const model = document.getElementById(`assign-model-${bikeNo}`).value;
-      if (!athId) { toast("請先選擇運動員", "err"); return; }
-      try {
-        await gasApi("assign_bike", { session_id: state.currentSessionId, athlete_id: athId, bike_station_no: bikeNo, bike_model: model });
-        toast(`Bike #${bikeNo} 已開始測試`, "ok");
-        await loadBoard();
-        renderStationD(container);
-      } catch (err) { toast(err.message, "err"); }
+function bindTestingCardEvents(container) {
+  container.querySelectorAll("[data-toggle-collapse]").forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.dataset.toggleCollapse;
+      state.collapsedExecs[id] = !state.collapsedExecs[id];
+      renderStationD(container);
     };
   });
 
-  container.querySelectorAll("[data-takeover]").forEach((btn) => {
+  container.querySelectorAll("[data-takeover-btn]").forEach((btn) => {
     btn.onclick = async () => {
-      const parts = btn.dataset.takeover.split(":");
-      const bikeNo = Number(parts[2]);
-      const athId = Number(parts[3]);
-      const model = parts[4];
-      if (!confirm("確定接手此機台的記錄控制權？")) return;
-      try {
-        await gasApi("assign_bike", { session_id: state.currentSessionId, athlete_id: athId, bike_station_no: bikeNo, bike_model: model, force_takeover: true });
-        toast("已接手機台", "ok");
-        await loadBoard();
-        renderStationD(container);
-      } catch (err) { toast(err.message, "err"); }
+      if (!confirm("確定接手此運動員的測試控制權？")) return;
+      await withBusy(btn, "接手中...", async () => {
+        try {
+          await gasApi("assign_bike", {
+            session_id: state.currentSessionId,
+            athlete_id: Number(btn.dataset.athleteId),
+            bike_station_no: null,
+            bike_model: btn.dataset.model,
+            force_takeover: true,
+          });
+          toast("已接手測試", "ok");
+          await loadBoard();
+          renderStationD(container);
+        } catch (err) { toast(err.message, "err"); }
+      });
     };
   });
 
@@ -896,11 +980,13 @@ function bindBikeCardEvents(container) {
       const idx = btn.dataset.switchModel.lastIndexOf(":");
       const execId = btn.dataset.switchModel.slice(0, idx);
       const model = btn.dataset.switchModel.slice(idx + 1);
-      try {
-        await gasApi("switch_bike_model", { execution_id: execId, bike_model: model });
-        await loadBoard();
-        renderStationD(container);
-      } catch (err) { toast(err.message, "err"); }
+      await withBusy(btn, null, async () => {
+        try {
+          await gasApi("switch_bike_model", { execution_id: execId, bike_model: model });
+          await loadBoard();
+          renderStationD(container);
+        } catch (err) { toast(err.message, "err"); }
+      });
     };
   });
 
@@ -919,13 +1005,15 @@ function bindBikeCardEvents(container) {
       const idx = btn.dataset.startRest.lastIndexOf(":");
       const execId = btn.dataset.startRest.slice(0, idx);
       const order = Number(btn.dataset.startRest.slice(idx + 1));
-      try {
-        await gasApi("start_rest", { execution_id: execId, stage_order: order });
-        state.selectedStagePerExec[execId] = order;
-        beep(660, 140);
-        await loadBoard();
-        renderStationD(container);
-      } catch (err) { toast(err.message, "err"); }
+      await withBusy(btn, "啟動倒數...", async () => {
+        try {
+          await gasApi("start_rest", { execution_id: execId, stage_order: order });
+          state.selectedStagePerExec[execId] = order;
+          beep(660, 140);
+          await loadBoard();
+          renderStationD(container);
+        } catch (err) { toast(err.message, "err"); }
+      });
     };
   });
 
@@ -946,37 +1034,44 @@ function bindBikeCardEvents(container) {
 
     form.onsubmit = async (e) => {
       e.preventDefault();
-      const fd = new FormData(form);
-      const numOrNull = (k) => (fd.get(k) !== null && String(fd.get(k)).trim() !== "" ? Number(fd.get(k)) : null);
-      const payload = {
-        execution_id: execId,
-        stage_order: order,
-        air_brake: numOrNull("air_brake"),
-        magnet_brake: numOrNull("magnet_brake"),
-        peak_power_w: numOrNull("peak_power_w"),
-        avg_power_w: numOrNull("avg_power_w"),
-        peak_cadence_rpm: numOrNull("peak_cadence_rpm"),
-        avg_cadence_rpm: numOrNull("avg_cadence_rpm"),
-        expected_version: Number(form.dataset.version),
-      };
-      try {
-        await gasApi("save_stage", payload);
-        delete state.stageDrafts[draftKey];
-        saveDrafts();
-        if (order === 4) { toast("已完成全部 4 段測試並計算 W/kg！", "ok"); beep(988, 220); }
-        else { toast(`Stage ${order} 成績已儲存至 Google Sheets`, "ok"); }
-        await loadBoard();
-        renderStationD(container);
-      } catch (err) {
-        if (err.status === 409) {
-          toast(err.message, "err");
+      const submitBtn = form.querySelector('button[type="submit"]');
+      await withBusy(submitBtn, "儲存中...", async () => {
+        const fd = new FormData(form);
+        const numOrNull = (k) => (fd.get(k) !== null && String(fd.get(k)).trim() !== "" ? Number(fd.get(k)) : null);
+        const payload = {
+          execution_id: execId,
+          stage_order: order,
+          air_brake: numOrNull("air_brake"),
+          magnet_brake: numOrNull("magnet_brake"),
+          peak_power_w: numOrNull("peak_power_w"),
+          avg_power_w: numOrNull("avg_power_w"),
+          peak_cadence_rpm: numOrNull("peak_cadence_rpm"),
+          avg_cadence_rpm: numOrNull("avg_cadence_rpm"),
+          expected_version: Number(form.dataset.version),
+        };
+        try {
+          const res = await gasApi("save_stage", payload);
+          delete state.stageDrafts[draftKey];
+          saveDrafts();
+          if (res.exec_status === "completed") {
+            toast("已完成全部測試並鎖定成績！", "ok");
+            beep(988, 220);
+          } else {
+            toast(`第 ${order} 段成績已儲存`, "ok");
+          }
           await loadBoard();
           renderStationD(container);
-        } else if (!navigator.onLine || err.message.includes("Failed to fetch")) {
-          queueOffline("save_stage", payload);
-          toast("網絡暫時中斷，成績已暫存待自動同步", "info");
-        } else { toast(err.message, "err"); }
-      }
+        } catch (err) {
+          if (err.status === 409) {
+            toast(err.message, "err");
+            await loadBoard();
+            renderStationD(container);
+          } else if (!navigator.onLine || err.message.includes("Failed to fetch")) {
+            queueOffline("save_stage", payload);
+            toast("網絡暫時中斷，成績已暫存待自動同步", "info");
+          } else { toast(err.message, "err"); }
+        }
+      });
     };
   });
 
@@ -984,12 +1079,14 @@ function bindBikeCardEvents(container) {
     btn.onclick = async () => {
       const reason = prompt("請輸入中止 (DNF) 原因：", "身體不適");
       if (!reason) return;
-      try {
-        await gasApi("mark_dnf", { execution_id: btn.dataset.dnfExec, reason });
-        toast("已標記中止並釋放單車機台", "info");
-        await loadBoard();
-        renderStationD(container);
-      } catch (err) { toast(err.message, "err"); }
+      await withBusy(btn, "處理中...", async () => {
+        try {
+          await gasApi("mark_dnf", { execution_id: btn.dataset.dnfExec, reason });
+          toast("已標記中止 (DNF)", "info");
+          await loadBoard();
+          renderStationD(container);
+        } catch (err) { toast(err.message, "err"); }
+      });
     };
   });
 }
@@ -1216,6 +1313,27 @@ async function renderAdminTab(container) {
           <h3 style="margin:0;">快速建立空白新場次</h3>
           <button type="button" class="btn btn-outline btn-sm" id="quick-new-sess-btn">+ 建立空白場次</button>
         </div>
+        <hr style="border:none; border-top:1px solid #e2e8f0; width:100%;" />
+        <h4 style="margin:0; font-size:14px;">場次封存管理（封存後不在上方下拉選單顯示，資料完整保留）</h4>
+        <div class="table-wrap" style="max-height:210px; overflow-y:auto;">
+          <table>
+            <thead><tr><th>日期</th><th>場次名稱</th><th>狀態</th><th>操作</th></tr></thead>
+            <tbody>
+              ${(state.allSessions || state.sessions || []).map((s) => `
+                <tr>
+                  <td>${esc(s.session_date)}</td>
+                  <td><b>${esc(s.title)}</b> <span style="color:#64748b;font-size:12px;">(${s.completed_count}/${s.athlete_count})</span></td>
+                  <td><span class="badge ${s.status === "archived" ? "st-absent" : "st-completed"}">${s.status === "archived" ? "已封存" : "啟用中"}</span></td>
+                  <td>
+                    ${s.status === "archived"
+                      ? `<button type="button" class="btn btn-outline btn-sm" data-sess-status="${s.id}:active">還原啟用</button>`
+                      : `<button type="button" class="btn btn-warn btn-sm" data-sess-status="${s.id}:archived">封存</button>`}
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
 
@@ -1254,13 +1372,15 @@ async function renderAdminTab(container) {
 
   document.getElementById("admin-export-csv").onclick = exportCurrentSessionCsv;
   document.getElementById("admin-change-pw-btn").onclick = openChangePasswordModal;
-  document.getElementById("admin-coach-pw-btn").onclick = async () => {
+  document.getElementById("admin-coach-pw-btn").onclick = (e) => {
     const npw = prompt("請輸入新的 Coach 共用登入密碼（至少 4 位）：");
     if (!npw) return;
-    try {
-      await gasApi("update_coach_passcode", { new_passcode: npw });
-      toast("Coach 共用密碼已更新", "ok");
-    } catch (err) { toast(err.message, "err"); }
+    withBusy(e.currentTarget, "更新中...", async () => {
+      try {
+        await gasApi("update_coach_passcode", { new_passcode: npw });
+        toast("Coach 共用密碼已更新", "ok");
+      } catch (err) { toast(err.message, "err"); }
+    });
   };
   document.getElementById("admin-audit-btn").onclick = async () => {
     const res = await gasApi("audit_logs", { limit: 60 });
@@ -1276,21 +1396,40 @@ async function renderAdminTab(container) {
     `);
   };
 
-  document.getElementById("quick-new-sess-btn").onclick = async () => {
+  document.getElementById("quick-new-sess-btn").onclick = (e) => {
     const title = prompt("請輸入新測試場次名稱：", "Junior Squad Wattbike Testing");
     if (!title) return;
     const date = prompt("請輸入測試日期 (YYYY-MM-DD)：", new Date().toISOString().slice(0, 10));
     if (!date) return;
-    try {
-      const res = await gasApi("create_session", { session_date: date, title, bike_count: 6 });
-      state.currentSessionId = res.id;
-      localStorage.setItem("wb_ghp_session_id", String(res.id));
-      toast("已建立新獨立測試場次", "ok");
-      await loadSessions();
-      await loadBoard();
-      renderAdminTab(container);
-    } catch (err) { toast(err.message, "err"); }
+    withBusy(e.currentTarget, "建立中...", async () => {
+      try {
+        const res = await gasApi("create_session", { session_date: date, title, bike_count: 6 });
+        state.currentSessionId = res.id;
+        localStorage.setItem("wb_ghp_session_id", String(res.id));
+        toast("已建立新獨立測試場次", "ok");
+        await loadSessions();
+        await loadBoard();
+        renderAdminTab(container);
+      } catch (err) { toast(err.message, "err"); }
+    });
   };
+
+  container.querySelectorAll("[data-sess-status]").forEach((btn) => {
+    btn.onclick = () => {
+      const [sidStr, nextStatus] = btn.dataset.sessStatus.split(":");
+      const label = nextStatus === "archived" ? "封存此場次（封存後不在測試選單顯示，但資料完整保留）" : "還原啟用此場次";
+      if (!confirm(`確定要${label}？`)) return;
+      withBusy(btn, "處理中...", async () => {
+        try {
+          await gasApi("update_session_status", { session_id: Number(sidStr), status: nextStatus });
+          toast(nextStatus === "archived" ? "場次已封存" : "場次已還原啟用", "ok");
+          await loadSessions();
+          await loadBoard();
+          renderAdminTab(container);
+        } catch (err) { toast(err.message, "err"); }
+      });
+    };
+  });
 
   // Excel Athlete Import Preview
   document.getElementById("preview-athletes-btn").onclick = async () => {
@@ -1362,28 +1501,32 @@ async function renderAdminTab(container) {
   });
 
   container.querySelectorAll("[data-del-ath]").forEach((btn) => {
-    btn.onclick = async () => {
+    btn.onclick = () => {
       const [aid, name] = btn.dataset.delAth.split(":");
       if (!confirm(`確定從本場次移除尚未開始測試的「${name}」？`)) return;
-      try {
-        await gasApi("remove_session_athlete", { session_id: state.currentSessionId, athlete_id: Number(aid) });
-        toast(`已移除 ${name}`, "ok");
-        await loadBoard();
-        renderAdminTab(container);
-      } catch (err) { toast(err.message, "err"); }
+      withBusy(btn, "移除中...", async () => {
+        try {
+          await gasApi("remove_session_athlete", { session_id: state.currentSessionId, athlete_id: Number(aid) });
+          toast(`已移除 ${name}`, "ok");
+          await loadBoard();
+          renderAdminTab(container);
+        } catch (err) { toast(err.message, "err"); }
+      });
     };
   });
 
   container.querySelectorAll("[data-del-rec]").forEach((btn) => {
-    btn.onclick = async () => {
+    btn.onclick = () => {
       const [aid, name] = btn.dataset.delRec.split(":");
       if (!confirm(`警告：確定由管理員刪除「${name}」在本場次的測試成績紀錄？（歷史場次不受影響）`)) return;
-      try {
-        await gasApi("admin_delete_record", { session_id: state.currentSessionId, athlete_id: Number(aid) });
-        toast(`已重設 ${name} 本場次成績`, "ok");
-        await loadBoard();
-        renderAdminTab(container);
-      } catch (err) { toast(err.message, "err"); }
+      withBusy(btn, "重設中...", async () => {
+        try {
+          await gasApi("admin_delete_record", { session_id: state.currentSessionId, athlete_id: Number(aid) });
+          toast(`已重設 ${name} 本場次成績`, "ok");
+          await loadBoard();
+          renderAdminTab(container);
+        } catch (err) { toast(err.message, "err"); }
+      });
     };
   });
 }
@@ -1446,28 +1589,27 @@ function openAthleteImportPreviewModal(initialRows, initialErrors, sessDate, ses
       rows.push({ start_time: "09:00", end_time: "09:15", group: "A組", test_id: String(rows.length + 1), chinese_name: "", english_name: "", gender: "男", dob: "" });
       renderModal();
     };
-    document.getElementById("imp-confirm-btn").onclick = async () => {
-      try {
-        const btn = document.getElementById("imp-confirm-btn");
-        btn.disabled = true;
-        btn.textContent = "正在寫入 Google Sheets...";
-        const res = await gasApi("import_session_athletes", {
-          session_date: sessDate,
-          title: sessTitle,
-          bike_count: bikeCount,
-          athletes: rows,
-        });
-        state.currentSessionId = res.session_id;
-        localStorage.setItem("wb_ghp_session_id", String(res.session_id));
-        toast(`成功建立新場次並匯入 ${res.imported_count} 名運動員！`, "ok");
-        closeModal();
-        await loadSessions();
-        await loadBoard();
-        renderAdminTab(adminContainer);
-      } catch (err) {
-        toast(err.message, "err");
-        renderModal();
-      }
+    document.getElementById("imp-confirm-btn").onclick = (e) => {
+      withBusy(e.currentTarget, "正在寫入 Google Sheets...", async () => {
+        try {
+          const res = await gasApi("import_session_athletes", {
+            session_date: sessDate,
+            title: sessTitle,
+            bike_count: bikeCount,
+            athletes: rows,
+          });
+          state.currentSessionId = res.session_id;
+          localStorage.setItem("wb_ghp_session_id", String(res.session_id));
+          toast(`成功建立新場次並匯入 ${res.imported_count} 名運動員！`, "ok");
+          closeModal();
+          await loadSessions();
+          await loadBoard();
+          renderAdminTab(adminContainer);
+        } catch (err) {
+          toast(err.message, "err");
+          renderModal();
+        }
+      });
     };
   };
   renderModal();
@@ -1490,13 +1632,15 @@ function openResistancePreviewModal(rules, errors, targetSid) {
     </div>
   `);
 
-  document.getElementById("confirm-res-imp-btn").onclick = async () => {
-    try {
-      await gasApi("import_resistance_rules", { session_id: targetSid, rules });
-      toast(`已成功更新 ${targetLabel}（${rules.length} 條規則）`, "ok");
-      closeModal();
-      await loadBoard();
-    } catch (err) { toast(err.message, "err"); }
+  document.getElementById("confirm-res-imp-btn").onclick = (e) => {
+    withBusy(e.currentTarget, "正在套用...", async () => {
+      try {
+        await gasApi("import_resistance_rules", { session_id: targetSid, rules });
+        toast(`已成功更新 ${targetLabel}（${rules.length} 條規則）`, "ok");
+        closeModal();
+        await loadBoard();
+      } catch (err) { toast(err.message, "err"); }
+    });
   };
 }
 
@@ -1625,17 +1769,19 @@ function openProtocolManagerModal(adminContainer, initialStages = null) {
       stages = parsed.stages;
       renderProto();
     };
-    const doSave = async (sid) => {
-      try {
-        await gasApi("save_protocol", { session_id: sid, stages });
-        toast(sid === 0 ? "已更新系統預設測試程序" : "已更新本場次獨立測試程序", "ok");
-        closeModal();
-        await loadBoard();
-        renderAdminTab(adminContainer);
-      } catch (err) { toast(err.message, "err"); }
+    const doSave = async (btn, sid) => {
+      await withBusy(btn, "儲存中...", async () => {
+        try {
+          await gasApi("save_protocol", { session_id: sid, stages });
+          toast(sid === 0 ? "已更新系統預設測試程序" : "已更新本場次獨立測試程序", "ok");
+          closeModal();
+          await loadBoard();
+          renderAdminTab(adminContainer);
+        } catch (err) { toast(err.message, "err"); }
+      });
     };
-    document.getElementById("save-proto-default").onclick = () => doSave(0);
-    document.getElementById("save-proto-session").onclick = () => doSave(state.currentSessionId);
+    document.getElementById("save-proto-default").onclick = (e) => doSave(e.currentTarget, 0);
+    document.getElementById("save-proto-session").onclick = (e) => doSave(e.currentTarget, state.currentSessionId);
   };
   renderProto();
 }
@@ -1731,14 +1877,15 @@ setInterval(() => {
   });
 }, 1000);
 
-// 4-second live sync with Google Sheets
+// 6-second live sync with Google Sheets (pauses in background or during active writes/typing)
 setInterval(async () => {
+  if (document.hidden || state.inFlightWrites > 0) return;
   if (!state.token || !state.currentSessionId || !getGasUrl()) return;
   try {
     await loadBoard();
     if (!isUserActivelyTyping()) renderCurrentTab();
   } catch (_) {}
-}, 4000);
+}, 6000);
 
 // ---------------- Event Listeners ----------------
 document.getElementById("save-gas-url-btn").onclick = () => {
@@ -1758,30 +1905,32 @@ document.getElementById("login-form").onsubmit = async (e) => {
   e.preventDefault();
   const errEl = document.getElementById("login-error");
   errEl.classList.add("hidden");
-  try {
-    const data = await gasApi("login", {
-      username: document.getElementById("login-username").value,
-      password: document.getElementById("login-password").value,
-      remember_me: document.getElementById("login-remember").checked,
-    });
-    state.token = data.token;
-    state.user = data.user;
-    localStorage.setItem("wb_ghp_token", data.token);
-    await enterApp();
-  } catch (err) {
-    errEl.textContent = err.message;
-    errEl.classList.remove("hidden");
-  }
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  await withBusy(submitBtn, "登入中...", async () => {
+    try {
+      const data = await gasApi("login", {
+        username: document.getElementById("login-username").value,
+        password: document.getElementById("login-password").value,
+        remember_me: document.getElementById("login-remember").checked,
+      });
+      state.token = data.token;
+      state.user = data.user;
+      localStorage.setItem("wb_ghp_token", data.token);
+      await enterApp();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
 };
 
-document.getElementById("change-pw-btn").onclick = openChangePasswordModal;
 document.getElementById("banner-change-pw-btn").onclick = openChangePasswordModal;
 document.getElementById("logout-btn").onclick = logout;
 document.getElementById("modal-close").onclick = closeModal;
 document.getElementById("modal-backdrop").onclick = (e) => { if (e.target.id === "modal-backdrop") closeModal(); };
 document.getElementById("sound-toggle-btn").onclick = (e) => {
   state.soundEnabled = !state.soundEnabled;
-  e.target.textContent = state.soundEnabled ? "🔔 提示音: 開" : "🔕 提示音: 關";
+  e.currentTarget.textContent = state.soundEnabled ? "🔔" : "🔕";
 };
 document.getElementById("session-select").onchange = async (e) => {
   state.currentSessionId = Number(e.target.value);

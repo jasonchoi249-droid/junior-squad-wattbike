@@ -1,4 +1,4 @@
-const CACHE_NAME = "wattbike-ghp-v3";
+const CACHE_NAME = "wattbike-ghp-v4";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
