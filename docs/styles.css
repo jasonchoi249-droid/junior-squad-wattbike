@@ -51,10 +51,14 @@ body {
 .brand-sub { font-weight: 700; font-size: 13px; letter-spacing: 0.08em; color: #7cc4fa; }
 .kt-mbrand .brand-main { color: #0b1a36; }
 .kt-mbrand .brand-sub { color: #2563eb; }
-.login-hero-title { margin: 0 0 18px; }
-.lht-main { font-size: 38px; font-weight: 800; letter-spacing: 0.03em; color: #ffffff; line-height: 1.08; }
-.lht-bar { width: 68px; height: 4px; border-radius: 999px; background: #fbbf24; margin: 12px 0; }
-.lht-sub { font-size: 19px; font-weight: 700; letter-spacing: 0.16em; color: #7cc4fa; }
+.kt-brand-hero { margin: auto 0; }
+.login-hero-lockup { display: flex; align-items: center; gap: 22px; margin-bottom: 22px; }
+.login-hero-logo { width: 92px; height: 92px; border-radius: 22px; display: block; flex: none; box-shadow: 0 10px 26px rgba(23, 77, 201, 0.35); }
+.login-hero-logo.is-mobile { width: 52px; height: 52px; border-radius: 13px; box-shadow: 0 4px 12px rgba(23, 77, 201, 0.22); }
+.login-hero-title { margin: 0; }
+.lht-main { font-size: 34px; font-weight: 800; letter-spacing: 0.03em; color: #ffffff; line-height: 1.08; white-space: nowrap; }
+.lht-bar { width: 60px; height: 4px; border-radius: 999px; background: #fbbf24; margin: 10px 0; }
+.lht-sub { font-size: 18px; font-weight: 700; letter-spacing: 0.16em; color: #7cc4fa; white-space: nowrap; }
 .login-hero-title.is-mobile { margin: 0; }
 .login-hero-title.is-mobile .lht-main { font-size: 18px; color: #0b1a36; }
 .login-hero-title.is-mobile .lht-bar { width: 36px; height: 3px; margin: 4px 0; }
@@ -72,7 +76,7 @@ body {
   width: 100%; max-width: 420px; background: #fff; border-radius: 16px;
   padding: 36px 32px; box-shadow: 0 12px 34px rgba(15, 42, 92, 0.14);
 }
-.kt-mbrand { display: none; align-items: center; gap: 10px; font-weight: 800; color: #0f2a5c; font-size: 18px; margin-bottom: 12px; }
+.kt-mbrand { display: none; align-items: center; gap: 14px; font-weight: 800; color: #0f2a5c; font-size: 18px; margin-bottom: 18px; }
 .kt-mbrand .kt-mark { background: #0f2a5c; color: #fff; width: 34px; height: 34px; font-size: 15px; }
 .kt-card h2 { font-size: 24px; font-weight: 800; margin: 0 0 4px; color: #0f2a5c; }
 .subtitle { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
