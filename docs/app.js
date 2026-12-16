@@ -344,6 +344,15 @@ function formatSeconds(sec) {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
+function formatDurationShort(sec) {
+  const total = Math.max(0, Math.round(Number(sec) || 0));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  if (m > 0 && s > 0) return `${m}m ${s}s`;
+  if (m > 0) return `${m}m`;
+  return `${s}s`;
+}
+
 function secondsUntil(isoStr) {
   if (!isoStr) return 0;
   return Math.ceil((new Date(isoStr).getTime() - Date.now()) / 1000);
@@ -592,34 +601,17 @@ function restoreStatusFor(a) {
   return "scheduled";
 }
 
-function athleteProgressShort(a) {
-  if (a.flow_status === "testing") {
-    const stagesMeta = state.board?.stages || [];
-    const activeRest = getActiveRestInfo(a, stagesMeta);
-    const done = a.stage_results.filter((s) => s.stage_status === "completed").length;
-    const total = stagesMeta.length || 4;
-    let txt = `${esc(a.active_coach_name || "教練")} · ${esc(a.bike_model)} · ${done}/${total} 段`;
-    if (activeRest) {
-      txt += ` <span class="badge ${activeRest.rem <= 0 ? "st-completed" : "badge-warn"}" data-countdown-ends="${esc(activeRest.endsAt)}">${activeRest.rem <= 0 ? "休息完 ✓" : `休 ${formatSeconds(activeRest.rem)}`}</span>`;
-    }
-    return txt;
-  }
-  if (a.flow_status === "completed") {
-    const s1 = a.stage_results.find((s) => s.stage_key === "10s_1");
-    const s4 = a.stage_results.find((s) => s.stage_key === "5min");
-    return `10s(1) <b>${s1?.peak_w_per_kg ?? "-"}</b> · 5min <b>${s4?.avg_w_per_kg ?? "-"}</b> W/kg`;
-  }
-  if (a.flow_status === "dnf") return `<span style="color:#b91c1c;">中止：${esc(a.dnf_reason || "-")}</span>`;
-  return `<span style="color:#94a3b8;">—</span>`;
-}
-
 function dashboardStatusChip(a) {
   let label = STATUS_LABELS[a.flow_status] || a.flow_status;
   let cls = `st-${esc(a.flow_status)}`;
-  if (a.needs_anthropometry && a.flow_status !== "dns" && a.flow_status !== "dnf" && a.flow_status !== "completed") {
+  if (a.flow_status === "testing") {
+    const done = (a.stage_results || []).filter((s) => s.stage_status === "completed").length;
+    const total = state.board?.stages?.length || 4;
+    label = `測試中 ${done}/${total} 段`;
+  } else if (a.needs_anthropometry && a.flow_status !== "dns" && a.flow_status !== "dnf" && a.flow_status !== "completed") {
     label = a.height_cm == null ? "未度高" : "未磅重";
   } else if (a.is_ready_to_test) {
-    label = "未測試 (已就緒)";
+    label = "未測試";
   }
   return { label, cls };
 }
@@ -725,7 +717,6 @@ function renderDashboard(container) {
                 ${sortTh("組別", "group", state.dashSort, "dash")}
                 ${sortTh("身高 / 坐高", "height", state.dashSort, "dash")}
                 ${sortTh("體重", "weight", state.dashSort, "dash")}
-                <th>測試進度 / 成績</th>
                 ${sortTh("狀態", "status", state.dashSort, "dash")}
                 ${isAdmin ? `<th>操作</th>` : ""}
               </tr>
@@ -740,7 +731,6 @@ function renderDashboard(container) {
                     <td><span class="group-pill">${esc(a.batch_name || a.squad_group || "-")} · ${esc(a.gender)}</span></td>
                     <td>${a.height_cm ?? "-"} / ${a.sitting_height_cm ?? "-"} cm</td>
                     <td><b>${a.weight_kg ?? "-"}</b> kg</td>
-                    <td style="font-size:12.5px; color:#475569;">${athleteProgressShort(a)}</td>
                     <td><span class="status-chip ${chip.cls}">${chip.label}</span></td>
                     ${isAdmin ? `<td>${renderAdminAction(a)}</td>` : ""}
                   </tr>
@@ -766,7 +756,6 @@ function renderDashboard(container) {
                 </div>
                 <div class="dash-m-meta">
                   <span>身 ${a.height_cm ?? "-"} / 坐 ${a.sitting_height_cm ?? "-"} · 重 <b>${a.weight_kg ?? "-"}</b> kg</span>
-                  <span>${athleteProgressShort(a)}</span>
                   ${actHtml ? `<span>${actHtml}</span>` : ""}
                 </div>
               </div>
@@ -1218,7 +1207,8 @@ function renderTestingCard(occ, stagesMeta) {
   const valAP = draft.avg_power_w ?? (sr?.avg_power_w ?? "");
   const valPC = draft.peak_cadence_rpm ?? (sr?.peak_cadence_rpm ?? "");
   const valAC = draft.avg_cadence_rpm ?? (sr?.avg_cadence_rpm ?? "");
-  const restMinutes = hasRestPhase ? Number(stMeta.rest_after_sec) / 60 : 0;
+  const restSec = hasRestPhase ? Number(stMeta.rest_after_sec) : 0;
+  const restLabel = hasRestPhase ? formatDurationShort(restSec) : "";
 
   return `
     <div class="${cardClass}" data-exec-card="${esc(execId)}">
@@ -1290,22 +1280,22 @@ function renderTestingCard(occ, stagesMeta) {
             data-start-rest="${esc(execId)}:${activeOrder}"
             data-prev-rest-ends="${esc(incomingRest.endsAt)}"
             data-stage-name="${esc(stMeta.stage_name)}"
-            data-rest-min="${restMinutes}"
+            data-rest-sec="${restSec}"
             data-ready-btn="1"
             data-was-waiting="${incomingRest.rem > 0 ? "1" : "0"}"
             ${lockedByOther ? "disabled" : ""}>
             ${incomingRest.rem <= 0
-              ? (hasRestPhase ? `完成「${esc(stMeta.stage_name)}」及開始休息 (${restMinutes} 分鐘倒數)` : `完成「${esc(stMeta.stage_name)}」並輸入最後成績`)
+              ? (hasRestPhase ? `完成「${esc(stMeta.stage_name)}」及開始休息 (${restLabel} 倒數)` : `完成「${esc(stMeta.stage_name)}」並輸入最後成績`)
               : (hasRestPhase ? `提早完成「${esc(stMeta.stage_name)}」並開始休息` : `提早完成「${esc(stMeta.stage_name)}」並輸入成績`)}
           </button>
         ` : `
           <div class="stack-sm" style="background:#f8fafc; padding:12px; border-radius:12px; border:1px solid #e2e8f0;">
             <div class="row-between">
               <b>目前階段：${esc(stMeta.stage_name)}</b>
-              <span style="font-size:12px; color:#475569;">${hasRestPhase ? `完成後自動休息 ${restMinutes} 分鐘` : "最後一段測試"}</span>
+              <span style="font-size:12px; color:#475569;">${hasRestPhase ? `完成後自動休息 ${restLabel}` : "最後一段測試"}</span>
             </div>
             <button type="button" class="btn btn-success btn-lg" data-start-rest="${esc(execId)}:${activeOrder}" data-stage-name="${esc(stMeta.stage_name)}" ${lockedByOther ? "disabled" : ""}>
-              ${hasRestPhase ? `完成及開始休息 (${restMinutes} 分鐘倒數)` : "完成測試並輸入最後成績"}
+              ${hasRestPhase ? `完成及開始休息 (${restLabel} 倒數)` : "完成測試並輸入最後成績"}
             </button>
           </div>
         `) : `
@@ -2766,9 +2756,9 @@ setInterval(() => {
           readyBtn.dataset.wasWaiting = "0";
           readyBtn.className = "btn btn-success btn-lg btn-ready-pulse";
           const stName = readyBtn.dataset.stageName || "下一段";
-          const restMin = Number(readyBtn.dataset.restMin || 0);
-          readyBtn.textContent = restMin > 0
-            ? `完成「${stName}」及開始休息 (${restMin} 分鐘倒數)`
+          const restSec = Number(readyBtn.dataset.restSec || 0);
+          readyBtn.textContent = restSec > 0
+            ? `完成「${stName}」及開始休息 (${formatDurationShort(restSec)} 倒數)`
             : `完成「${stName}」並輸入最後成績`;
         }
       }

@@ -1,13 +1,13 @@
 {
-  "name": "香港單車梯隊 Wattbike 測試管理系統",
-  "short_name": "Wattbike測試",
+  "name": "JUNIOR SQUAD | WATTBIKE TEST",
+  "short_name": "Wattbike Test",
   "description": "香港單車梯隊多機台 Wattbike 測試日現場記錄與數據管理系統 (Google Sheets + GitHub Pages)",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#0f2a5c",
-  "background_color": "#f4f6fb",
+  "theme_color": "#0b1a36",
+  "background_color": "#f6f8fb",
   "icons": [
     {
       "src": "./icons/icon-192.png",

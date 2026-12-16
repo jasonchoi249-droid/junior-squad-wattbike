@@ -5,7 +5,7 @@
   --text: #0f172a;
   --muted: #64748b;
   --border: #e2e8f0;
-  --brand-navy: #0f2a5c;
+  --brand-navy: #0b1a36;
   --primary: #2563eb;
   --primary-hover: #1d4ed8;
   --accent: #0284c7;
@@ -36,14 +36,21 @@ body {
 .kt-login { min-height: 100vh; display: flex; background: var(--bg); }
 .kt-brand {
   flex: 0 0 42%;
-  background: linear-gradient(160deg, #0f2a5c 0%, #1b3f86 100%);
+  background: linear-gradient(160deg, #0b1a36 0%, #152e5c 100%);
   color: #fff;
   padding: 56px 48px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
-.kt-logo { display: flex; align-items: center; gap: 12px; font-size: 20px; font-weight: 800; letter-spacing: 0.03em; }
+.kt-logo { display: flex; align-items: center; gap: 12px; }
+.brand-logo { width: 42px; height: 42px; border-radius: 10px; display: block; flex: none; }
+.brand-lockup { display: inline-flex; align-items: center; gap: 8px; line-height: 1.1; white-space: nowrap; }
+.brand-main { font-weight: 800; font-size: 16px; letter-spacing: 0.03em; color: #ffffff; }
+.brand-sep { width: 3px; height: 18px; border-radius: 999px; background: #fbbf24; flex: none; }
+.brand-sub { font-weight: 700; font-size: 13px; letter-spacing: 0.08em; color: #7cc4fa; }
+.kt-mbrand .brand-main { color: #0b1a36; }
+.kt-mbrand .brand-sub { color: #2563eb; }
 .kt-mark {
   width: 42px; height: 42px; border-radius: 10px;
   background: #fff; color: #0f2a5c; font-weight: 900; font-size: 18px;
@@ -75,7 +82,7 @@ body {
 
 /* Topbar & Tabs */
 .topbar {
-  background: #0f2a5c;
+  background: #0b1a36;
   color: #fff;
   padding: 10px 16px;
   display: flex;
@@ -276,6 +283,8 @@ tbody tr:hover td { background: #f8fafc; }
 .excel-dropzone input[type="file"] { display: none; }
 .import-hint { margin: 2px 0 0; font-size: 12px; color: #64748b; }
 
+.dash-desktop-table { max-height: clamp(360px, 56vh, 620px); overflow-y: auto; }
+.dash-desktop-table .data-table thead th { position: sticky; top: 0; z-index: 2; }
 .dash-mobile-list { display: none; }
 
 /* Athlete Selection List (Stations A & B) */
@@ -479,8 +488,11 @@ tbody tr:hover td { background: #f8fafc; }
 }
 @media (max-width: 640px) {
   .topbar { padding: 8px 10px; }
-  .app-title { font-size: 13px; }
-  .logo-mark { width: 32px; height: 32px; font-size: 13px; border-radius: 8px; }
+  .brand-logo { width: 34px; height: 34px; }
+  .brand-lockup { gap: 6px; }
+  .brand-main { font-size: 13px; }
+  .brand-sep { height: 14px; width: 2.5px; }
+  .brand-sub { font-size: 11px; letter-spacing: 0.05em; }
   .role-tag { display: none; }
   .main-content { padding: 10px; }
   .tab-btn { padding: 10px 11px; font-size: 13px; }
@@ -504,7 +516,7 @@ tbody tr:hover td { background: #f8fafc; }
   .setup-val { font-size: 16px; }
   .ath-line .act { width: 100%; justify-content: flex-start; }
   .dash-desktop-table { display: none; }
-  .dash-mobile-list { display: flex; flex-direction: column; }
+  .dash-mobile-list { display: flex; flex-direction: column; max-height: 55vh; overflow-y: auto; }
   .dash-m-row { padding: 11px 12px; border-bottom: 1px solid #f1f5f9; display: flex; flex-direction: column; gap: 5px; }
   .dash-m-row:last-child { border-bottom: none; }
   .dash-m-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

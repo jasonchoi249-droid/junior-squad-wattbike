@@ -5,18 +5,19 @@
   <!-- 已移除 maximum-scale=1 與 user-scalable=no：它們會禁止使用者縮放，對視障/長者不友善；viewport-fit=cover 保留以支援瀏覽器凹口 -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="香港單車梯隊 Wattbike 測試管理系統：雙機型自動配阻、多機台同步倒數，資料儲存於 Google 試算表。" />
-  <meta name="theme-color" content="#0f2a5c" />
+  <meta name="theme-color" content="#0b1a36" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Wattbike測試" />
+  <meta name="apple-mobile-web-app-title" content="Wattbike Test" />
   <!-- 提早建立到 Apps Script 的連線（Apps Script 會重新導向到 googleusercontent.com），縮短首次 API 呼叫等待時間 -->
   <link rel="preconnect" href="https://script.google.com" crossorigin />
   <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin />
   <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/logo.svg" />
   <link rel="icon" type="image/png" href="./icons/favicon-64.png" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-  <title>香港單車梯隊 Wattbike 測試管理系統</title>
+  <title>JUNIOR SQUAD | WATTBIKE TEST</title>
   <link rel="stylesheet" href="./styles.css" />
   <style>
     /* 僅供輔助功能使用的小型樣式，不影響 styles.css */
@@ -33,8 +34,12 @@
   <div id="login-screen" class="kt-login">
     <div class="kt-brand">
       <div class="kt-logo">
-        <div class="kt-mark" aria-hidden="true">WB</div>
-        <span>HK CYCLING SQUAD</span>
+        <img src="./icons/logo.svg" class="brand-logo" alt="WB" />
+        <div class="brand-lockup">
+          <span class="brand-main">JUNIOR SQUAD</span>
+          <span class="brand-sep" aria-hidden="true"></span>
+          <span class="brand-sub">WATTBIKE TEST</span>
+        </div>
       </div>
       <div>
         <h1>香港單車梯隊<br />Wattbike 測試管理系統</h1>
@@ -46,8 +51,12 @@
     <div class="kt-panel">
       <div class="kt-card">
         <div class="kt-mbrand">
-          <div class="kt-mark" aria-hidden="true">WB</div>
-          <span>HK CYCLING SQUAD</span>
+          <img src="./icons/logo.svg" class="brand-logo" alt="WB" />
+          <div class="brand-lockup">
+            <span class="brand-main">JUNIOR SQUAD</span>
+            <span class="brand-sep" aria-hidden="true"></span>
+            <span class="brand-sub">WATTBIKE TEST</span>
+          </div>
         </div>
         <h2>系統登入</h2>
         <p class="subtitle">管理員請輸入 <code>admin</code>；教練直接輸入姓名（例：<code>Coach Chan</code>）及教練密碼</p>
@@ -87,9 +96,13 @@
   <div id="app-shell" class="app-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <div class="logo-mark" aria-hidden="true">WB</div>
+        <img src="./icons/logo.svg" class="brand-logo" alt="WB" />
         <div>
-          <div class="app-title">香港單車梯隊 Wattbike 測試系統</div>
+          <div class="app-title brand-lockup">
+            <span class="brand-main">JUNIOR SQUAD</span>
+            <span class="brand-sep" aria-hidden="true"></span>
+            <span class="brand-sub">WATTBIKE TEST</span>
+          </div>
           <div class="session-picker-wrap">
             <select id="session-select" class="session-select" aria-label="選擇測試場次"></select>
           </div>

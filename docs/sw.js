@@ -1,4 +1,4 @@
-const CACHE_NAME = "wattbike-ghp-v7";
+const CACHE_NAME = "wattbike-ghp-v8";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -9,7 +9,9 @@ const SHELL_ASSETS = [
   "./config.js",
   "./app.js",
   "./manifest.webmanifest",
+  "./icons/logo.svg",
   "./icons/icon-192.png",
+  "./icons/icon-512.png",
   "./icons/apple-touch-icon.png",
   "./icons/favicon-64.png"
 ];
