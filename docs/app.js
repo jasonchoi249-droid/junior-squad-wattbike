@@ -68,7 +68,116 @@ const state = {
   alertedTimers: new Set(),
   athletesAll: [],
   inFlightWrites: 0,
+  dashSort: { key: "no", dir: "asc" },
+  histSort: { key: "no", dir: "asc" },
+  adminSort: { key: "no", dir: "asc" },
 };
+
+const ICONS = {
+  download: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+  upload: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>`,
+  paperclip: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`,
+  user: `<svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z"/></svg>`,
+  plus: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+  eye: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  sliders: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`,
+};
+
+const droppedFilesMap = new Map();
+
+function getImportFile(inputId) {
+  const inp = document.getElementById(inputId);
+  return droppedFilesMap.get(inputId) || inp?.files?.[0] || null;
+}
+
+function renderExcelImportBar({ tplBtnId, tplLabel, dropzoneId, inputId, placeholder, loadBtnId, loadLabel }) {
+  const existing = droppedFilesMap.get(inputId);
+  return `
+    <div class="excel-import-bar">
+      <button type="button" class="btn btn-outline-blue" id="${tplBtnId}">${ICONS.download}<span>${esc(tplLabel)}</span></button>
+      <label class="excel-dropzone ${existing ? "has-file" : ""}" id="${dropzoneId}">
+        ${ICONS.paperclip}
+        <span class="dz-text">${esc(existing ? existing.name : placeholder)}</span>
+        <input id="${inputId}" type="file" accept=".xlsx,.xls,.csv" />
+      </label>
+      <button type="button" class="btn btn-primary" id="${loadBtnId}">${ICONS.upload}<span>${esc(loadLabel)}</span></button>
+    </div>
+  `;
+}
+
+function bindExcelDropzone(dropzoneId, inputId, placeholder) {
+  const dz = document.getElementById(dropzoneId);
+  const inp = document.getElementById(inputId);
+  if (!dz || !inp) return;
+  const setFile = (file) => {
+    if (!file) return;
+    droppedFilesMap.set(inputId, file);
+    dz.classList.add("has-file");
+    const txt = dz.querySelector(".dz-text");
+    if (txt) txt.textContent = file.name;
+  };
+  inp.onchange = () => {
+    if (inp.files && inp.files[0]) setFile(inp.files[0]);
+  };
+  dz.ondragover = (e) => {
+    e.preventDefault();
+    dz.classList.add("is-dragover");
+  };
+  dz.ondragleave = () => {
+    dz.classList.remove("is-dragover");
+  };
+  dz.ondrop = (e) => {
+    e.preventDefault();
+    dz.classList.remove("is-dragover");
+    const file = e.dataTransfer?.files?.[0];
+    if (file) setFile(file);
+  };
+  if (!droppedFilesMap.get(inputId) && placeholder) {
+    const txt = dz.querySelector(".dz-text");
+    if (txt) txt.textContent = placeholder;
+  }
+}
+
+function toggleSort(sortState, key) {
+  if (sortState.key === key) {
+    sortState.dir = sortState.dir === "asc" ? "desc" : "asc";
+  } else {
+    sortState.key = key;
+    sortState.dir = "asc";
+  }
+}
+
+function sortByState(rows, sortState, getters) {
+  const getter = getters[sortState.key];
+  if (!getter) return rows;
+  const mult = sortState.dir === "desc" ? -1 : 1;
+  return [...rows].sort((a, b) => {
+    const va = getter(a);
+    const vb = getter(b);
+    const emptyA = va === null || va === undefined || va === "";
+    const emptyB = vb === null || vb === undefined || vb === "";
+    if (emptyA && emptyB) return 0;
+    if (emptyA) return 1;
+    if (emptyB) return -1;
+    if (typeof va === "number" && typeof vb === "number") return (va - vb) * mult;
+    return String(va).localeCompare(String(vb), "zh-HK", { numeric: true }) * mult;
+  });
+}
+
+function sortTh(label, key, sortState, scope) {
+  const active = sortState.key === key;
+  const arrow = active ? (sortState.dir === "asc" ? "↑" : "↓") : "↕";
+  return `<th class="th-sort ${active ? "active" : ""}" data-sort-scope="${scope}" data-sort-key="${key}">${esc(label)}<span class="sort-ic">${arrow}</span></th>`;
+}
+
+function renderAthleteLink(athleteId, name, engName = "") {
+  return `<button type="button" class="ath-link" data-view-hist="${athleteId}"><span class="ath-avatar">${ICONS.user}</span><span>${esc(name)}${engName ? `<span class="ath-sub">${esc(engName)}</span>` : ""}</span></button>`;
+}
+
+function numOrStrCode(raw) {
+  const s = String(raw ?? "").trim();
+  return /^\d+$/.test(s) ? Number(s) : s;
+}
 
 // ---------------- Utilities ----------------
 function esc(val) {
@@ -483,25 +592,36 @@ function restoreStatusFor(a) {
   return "scheduled";
 }
 
-function athleteProgressMeta(a) {
-  const parts = [`身高 ${a.height_cm ?? "-"} / 坐高 ${a.sitting_height_cm ?? "-"} cm`, `體重 <b>${a.weight_kg ?? "-"}</b> kg`];
+function athleteProgressShort(a) {
   if (a.flow_status === "testing") {
-    const resting = a.stage_results.find((s) => s.stage_status === "resting");
+    const stagesMeta = state.board?.stages || [];
+    const activeRest = getActiveRestInfo(a, stagesMeta);
     const done = a.stage_results.filter((s) => s.stage_status === "completed").length;
-    const total = state.board?.stages?.length || 4;
-    let txt = `<b>${esc(a.active_coach_name || "教練")}</b> · ${esc(a.bike_model)} · ${done}/${total} 段`;
-    if (resting?.rest_ends_at) {
-      txt += ` · <span class="badge badge-warn" data-countdown-ends="${esc(resting.rest_ends_at)}">休 ${formatSeconds(secondsUntil(resting.rest_ends_at))}</span>`;
+    const total = stagesMeta.length || 4;
+    let txt = `${esc(a.active_coach_name || "教練")} · ${esc(a.bike_model)} · ${done}/${total} 段`;
+    if (activeRest) {
+      txt += ` <span class="badge ${activeRest.rem <= 0 ? "st-completed" : "badge-warn"}" data-countdown-ends="${esc(activeRest.endsAt)}">${activeRest.rem <= 0 ? "休息完 ✓" : `休 ${formatSeconds(activeRest.rem)}`}</span>`;
     }
-    parts.push(txt);
+    return txt;
   }
   if (a.flow_status === "completed") {
     const s1 = a.stage_results.find((s) => s.stage_key === "10s_1");
     const s4 = a.stage_results.find((s) => s.stage_key === "5min");
-    parts.push(`10s(1) Peak <b>${s1?.peak_w_per_kg ?? "-"}</b> W/kg · 5min Avg <b>${s4?.avg_w_per_kg ?? "-"}</b> W/kg`);
+    return `10s(1) <b>${s1?.peak_w_per_kg ?? "-"}</b> · 5min <b>${s4?.avg_w_per_kg ?? "-"}</b> W/kg`;
   }
-  if (a.flow_status === "dnf" && a.dnf_reason) parts.push(`中止原因：${esc(a.dnf_reason)}`);
-  return parts.join(" ｜ ");
+  if (a.flow_status === "dnf") return `<span style="color:#b91c1c;">中止：${esc(a.dnf_reason || "-")}</span>`;
+  return `<span style="color:#94a3b8;">—</span>`;
+}
+
+function dashboardStatusChip(a) {
+  let label = STATUS_LABELS[a.flow_status] || a.flow_status;
+  let cls = `st-${esc(a.flow_status)}`;
+  if (a.needs_anthropometry && a.flow_status !== "dns" && a.flow_status !== "dnf" && a.flow_status !== "completed") {
+    label = a.height_cm == null ? "未度高" : "未磅重";
+  } else if (a.is_ready_to_test) {
+    label = "未測試 (已就緒)";
+  }
+  return { label, cls };
 }
 
 function renderDashboard(container) {
@@ -511,52 +631,30 @@ function renderDashboard(container) {
   const pct = activeTotal > 0 ? Math.round((groupCounts.completed / activeTotal) * 100) : 0;
 
   const activeGroup = PROGRESS_GROUPS.find((g) => g.key === state.dashGroup);
-  const filtered = getFilteredAthletes().filter((a) => !activeGroup || activeGroup.match(a));
-  const batches = state.board.batches || [];
+  const filteredRaw = getFilteredAthletes().filter((a) => !activeGroup || activeGroup.match(a));
+  const filtered = sortByState(filteredRaw, state.dashSort, {
+    no: (a) => numOrStrCode(a.test_id || a.squad_code),
+    name: (a) => a.name || "",
+    group: (a) => `${a.batch_name || a.squad_group || ""} ${a.gender || ""}`,
+    height: (a) => (a.height_cm != null ? Number(a.height_cm) : null),
+    weight: (a) => (a.weight_kg != null ? Number(a.weight_kg) : null),
+    status: (a) => dashboardStatusChip(a).label,
+  });
+
   const activeTesting = list.filter((a) => a.flow_status === "testing");
   const totalStages = state.board.stages?.length || 4;
+  const isAdmin = state.user?.role === "admin";
 
-  const batchBlocks = batches
-    .map((b) => {
-      const members = filtered.filter((a) => (a.batch_id ?? null) === b.id);
-      if (!members.length) return "";
-      const all = list.filter((a) => (a.batch_id ?? null) === b.id);
-      const done = all.filter((a) => ["completed", "dns", "dnf"].includes(a.flow_status)).length;
-      const bPct = all.length ? Math.round((done / all.length) * 100) : 0;
-      return `
-        <div class="card batch-card">
-          <div class="row-between">
-            <h3 style="margin:0;">${esc(b.scheduled_time)} ${esc(b.batch_name)}</h3>
-            <span style="font-size:13px; font-weight:700; color:#475569;">完成 ${done} / ${all.length}</span>
-          </div>
-          <div class="progress-track" style="margin:8px 0 4px;"><div class="progress-fill" style="width:${bPct}%;"></div></div>
-          ${members.map((a) => {
-            let chipLabel = STATUS_LABELS[a.flow_status] || a.flow_status;
-            let chipClass = `st-${esc(a.flow_status)}`;
-            if (a.needs_anthropometry && a.flow_status !== "dns" && a.flow_status !== "dnf" && a.flow_status !== "completed") {
-              chipLabel = a.height_cm == null ? "未度高" : "未磅重";
-            } else if (a.is_ready_to_test) {
-              chipLabel = "未測試 (已就緒)";
-            }
-            return `
-              <div class="ath-line">
-                <div class="who"><b>#${esc(a.squad_code)} ${esc(a.name)}</b>${a.english_name ? ` <small style="color:#475569;">${esc(a.english_name)}</small>` : ""} <small style="color:#64748b;">${esc(a.gender)} · ${esc(a.squad_group)}</small></div>
-                <div class="meta">${athleteProgressMeta(a)}</div>
-                <div class="act">
-                  <span class="status-chip ${chipClass}">${chipLabel}</span>
-                  ${state.user?.role === "admin" && ["scheduled", "height_done", "weight_done", "room_ready"].includes(a.flow_status)
-                    ? `<button type="button" class="btn btn-outline btn-sm" data-mark-dns="${a.athlete_id}">缺席</button>`
-                    : state.user?.role === "admin" && a.flow_status === "dns"
-                      ? `<button type="button" class="btn btn-outline btn-sm" data-undo-dns="${a.athlete_id}:${restoreStatusFor(a)}">取消缺席</button>`
-                      : ""}
-                </div>
-              </div>
-            `;
-          }).join("")}
-        </div>
-      `;
-    })
-    .join("");
+  const renderAdminAction = (a) => {
+    if (!isAdmin) return "";
+    if (["scheduled", "height_done", "weight_done", "room_ready"].includes(a.flow_status)) {
+      return `<button type="button" class="btn btn-outline btn-sm" data-mark-dns="${a.athlete_id}">缺席</button>`;
+    }
+    if (a.flow_status === "dns") {
+      return `<button type="button" class="btn btn-outline btn-sm" data-undo-dns="${a.athlete_id}:${restoreStatusFor(a)}">取消缺席</button>`;
+    }
+    return "";
+  };
 
   container.innerHTML = `
     <div class="card" style="margin-bottom:12px;">
@@ -564,7 +662,7 @@ function renderDashboard(container) {
         <h3 style="margin:0;">整體進度</h3>
         <span style="font-weight:800; font-size:18px; color:#15803d;">${groupCounts.completed} / ${activeTotal} 已完成 (${pct}%)</span>
       </div>
-      <div class="progress-track" style="margin-top:8px; height:14px;"><div class="progress-fill" style="width:${pct}%;"></div></div>
+      <div class="progress-track" style="margin-top:8px; height:12px;"><div class="progress-fill" style="width:${pct}%;"></div></div>
     </div>
 
     <div class="pipeline" style="margin-bottom:12px;">
@@ -586,18 +684,18 @@ function renderDashboard(container) {
       ${activeTesting.length ? `
         <div class="bike-strip">
           ${activeTesting.map((a) => {
-            const resting = a.stage_results.find((s) => s.stage_status === "resting");
+            const activeRest = getActiveRestInfo(a, state.board.stages || []);
             const cur = state.board.stages.find((s) => Number(s.stage_order) === a.current_stage_order);
             const done = a.stage_results.filter((s) => s.stage_status === "completed").length;
             return `
-              <button type="button" class="testing-pill ${resting ? "resting" : ""}" data-goto-bikes="1">
+              <button type="button" class="testing-pill ${activeRest ? "resting" : ""}" data-goto-bikes="1">
                 <div class="row-between" style="width:100%;">
                   <b>#${esc(a.squad_code)} ${esc(a.name)}</b>
                   <small class="badge st-scheduled">${esc(a.bike_model)}</small>
                 </div>
                 <div style="font-size:12px; color:#475569;">教練：<b>${esc(a.active_coach_name || "未指定")}</b></div>
-                <div style="font-size:12px;">${resting?.rest_ends_at
-                  ? `<span data-countdown-ends="${esc(resting.rest_ends_at)}">休 ${formatSeconds(secondsUntil(resting.rest_ends_at))}</span>`
+                <div style="font-size:12px;">${activeRest?.endsAt
+                  ? `<span data-countdown-ends="${esc(activeRest.endsAt)}">${activeRest.rem <= 0 ? "休息完 ✓" : `休 ${formatSeconds(activeRest.rem)}`}</span>`
                   : `${esc(cur?.stage_name || "")}`} · ${done}/${totalStages}</div>
               </button>
             `;
@@ -607,7 +705,76 @@ function renderDashboard(container) {
     </div>
 
     ${renderFilterBar()}
-    ${batchBlocks || `<div class="card" style="color:#64748b;">沒有符合條件的運動員</div>`}
+
+    <div class="data-card">
+      <div class="data-card-head">
+        <div class="row-wrap" style="gap:8px;">
+          <h3 style="margin:0;">運動員名單 (${filtered.length} 人)</h3>
+          ${activeGroup ? `<span class="group-pill">${esc(activeGroup.label)}</span>` : ""}
+        </div>
+        <span style="font-size:12px; color:#64748b;">點選運動員姓名可查看歷史紀錄</span>
+      </div>
+
+      ${filtered.length ? `
+        <div class="table-wrap dash-desktop-table">
+          <table class="data-table">
+            <thead>
+              <tr>
+                ${sortTh("編號", "no", state.dashSort, "dash")}
+                ${sortTh("運動員", "name", state.dashSort, "dash")}
+                ${sortTh("組別", "group", state.dashSort, "dash")}
+                ${sortTh("身高 / 坐高", "height", state.dashSort, "dash")}
+                ${sortTh("體重", "weight", state.dashSort, "dash")}
+                <th>測試進度 / 成績</th>
+                ${sortTh("狀態", "status", state.dashSort, "dash")}
+                ${isAdmin ? `<th>操作</th>` : ""}
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered.map((a) => {
+                const chip = dashboardStatusChip(a);
+                return `
+                  <tr>
+                    <td><b>#${esc(a.squad_code)}</b></td>
+                    <td>${renderAthleteLink(a.athlete_id, a.name, a.english_name)}</td>
+                    <td><span class="group-pill">${esc(a.batch_name || a.squad_group || "-")} · ${esc(a.gender)}</span></td>
+                    <td>${a.height_cm ?? "-"} / ${a.sitting_height_cm ?? "-"} cm</td>
+                    <td><b>${a.weight_kg ?? "-"}</b> kg</td>
+                    <td style="font-size:12.5px; color:#475569;">${athleteProgressShort(a)}</td>
+                    <td><span class="status-chip ${chip.cls}">${chip.label}</span></td>
+                    ${isAdmin ? `<td>${renderAdminAction(a)}</td>` : ""}
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="dash-mobile-list">
+          ${filtered.map((a) => {
+            const chip = dashboardStatusChip(a);
+            const actHtml = renderAdminAction(a);
+            return `
+              <div class="dash-m-row">
+                <div class="dash-m-top">
+                  <div class="row-wrap" style="gap:6px; min-width:0;">
+                    <b style="color:#475569;">#${esc(a.squad_code)}</b>
+                    ${renderAthleteLink(a.athlete_id, a.name)}
+                    <span class="group-pill">${esc(a.batch_name || a.squad_group || "-")} · ${esc(a.gender)}</span>
+                  </div>
+                  <span class="status-chip ${chip.cls}">${chip.label}</span>
+                </div>
+                <div class="dash-m-meta">
+                  <span>身 ${a.height_cm ?? "-"} / 坐 ${a.sitting_height_cm ?? "-"} · 重 <b>${a.weight_kg ?? "-"}</b> kg</span>
+                  <span>${athleteProgressShort(a)}</span>
+                  ${actHtml ? `<span>${actHtml}</span>` : ""}
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      ` : `<div style="padding:18px; color:#64748b;">沒有符合條件的運動員</div>`}
+    </div>
   `;
 
   bindFilterBarEvents();
@@ -616,6 +783,15 @@ function renderDashboard(container) {
   });
   container.querySelectorAll("[data-goto-bikes]").forEach((btn) => {
     btn.onclick = () => switchTab("station-d");
+  });
+  container.querySelectorAll("[data-sort-scope='dash']").forEach((th) => {
+    th.onclick = () => {
+      toggleSort(state.dashSort, th.dataset.sortKey);
+      renderDashboard(container);
+    };
+  });
+  container.querySelectorAll("[data-view-hist]").forEach((btn) => {
+    btn.onclick = () => openAthleteHistoryModal(Number(btn.dataset.viewHist));
   });
   container.querySelectorAll("[data-mark-dns]").forEach((btn) => {
     btn.onclick = async () => {
@@ -1396,55 +1572,90 @@ async function renderHistoryTab(container) {
   container.innerHTML = `<div class="card">載入運動員檔案中...</div>`;
   const res = await gasApi("list_athletes");
   state.athletesAll = res.athletes || [];
+  let searchQ = "";
 
-  container.innerHTML = `
-    <div class="card stack-md">
-      <div class="row-between">
-        <h3 style="margin:0;">運動員資料庫與歷史追蹤 (${state.athletesAll.length} 人)</h3>
-        <div class="row-wrap">
-          <input id="ath-hist-search" class="input" style="max-width:240px;" type="search" placeholder="搜尋編號或姓名..." />
-          ${state.user?.role === "admin" ? `<button type="button" class="btn btn-primary btn-sm" id="export-session-xlsx">匯出最終測試結果 (.xlsx)</button>` : ""}
-          <button type="button" class="btn btn-outline btn-sm" id="export-session-csv">匯出本場次 CSV (備用)</button>
+  const drawHistoryCard = () => {
+    container.innerHTML = `
+      <div class="data-card">
+        <div class="data-card-head">
+          <h3 style="margin:0;">運動員檔案 (${state.athletesAll.length} 人)</h3>
+          <div class="row-wrap">
+            <input id="ath-hist-search" class="input" style="max-width:220px;" type="search" placeholder="搜尋編號或姓名..." value="${esc(searchQ)}" />
+            ${state.user?.role === "admin" ? `<button type="button" class="btn btn-primary btn-sm" id="export-session-xlsx">${ICONS.download}<span>匯出最終測試結果 (.xlsx)</span></button>` : ""}
+            <button type="button" class="btn btn-outline btn-sm" id="export-session-csv">CSV (備用)</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                ${sortTh("編號", "no", state.histSort, "hist")}
+                ${sortTh("運動員", "name", state.histSort, "hist")}
+                ${sortTh("性別", "gender", state.histSort, "hist")}
+                ${sortTh("出生年份", "birth", state.histSort, "hist")}
+                ${sortTh("梯隊", "group", state.histSort, "hist")}
+                ${sortTh("最近測試日", "date", state.histSort, "hist")}
+                ${sortTh("最新身高", "height", state.histSort, "hist")}
+                ${sortTh("最新體重", "weight", state.histSort, "hist")}
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="ath-hist-tbody"></tbody>
+          </table>
         </div>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>編號</th><th>姓名</th><th>性別</th><th>出生年份</th><th>梯隊</th><th>最近測試日</th><th>最新身高</th><th>最新體重</th><th>操作</th></tr>
-          </thead>
-          <tbody id="ath-hist-tbody"></tbody>
-        </table>
-      </div>
-    </div>
-  `;
+    `;
 
-  const renderRows = (q = "") => {
-    const low = q.trim().toLowerCase();
-    const rows = state.athletesAll.filter((a) => !low || a.name.toLowerCase().includes(low) || a.squad_code.toLowerCase().includes(low));
-    document.getElementById("ath-hist-tbody").innerHTML = rows.map((a) => `
-      <tr>
-        <td><b>${esc(a.squad_code)}</b></td>
-        <td><b>${esc(a.name)}</b></td>
-        <td>${esc(a.gender)}</td>
-        <td>${a.birth_year ?? "-"}</td>
-        <td>${esc(a.squad_group)}</td>
-        <td>${esc(a.latest_test_date || "-")}</td>
-        <td>${a.latest_height_cm ?? "-"}</td>
-        <td>${a.latest_weight_kg ?? "-"}</td>
-        <td><button type="button" class="btn btn-primary btn-sm" data-view-hist="${a.id}">查看歷史</button></td>
-      </tr>
-    `).join("");
+    const renderRows = () => {
+      const low = searchQ.trim().toLowerCase();
+      const filtered = state.athletesAll.filter((a) => !low || a.name.toLowerCase().includes(low) || String(a.squad_code || "").toLowerCase().includes(low));
+      const rows = sortByState(filtered, state.histSort, {
+        no: (a) => numOrStrCode(a.squad_code),
+        name: (a) => a.name || "",
+        gender: (a) => a.gender || "",
+        birth: (a) => (a.birth_year != null ? Number(a.birth_year) : null),
+        group: (a) => a.squad_group || "",
+        date: (a) => a.latest_test_date || "",
+        height: (a) => (a.latest_height_cm != null ? Number(a.latest_height_cm) : null),
+        weight: (a) => (a.latest_weight_kg != null ? Number(a.latest_weight_kg) : null),
+      });
+      document.getElementById("ath-hist-tbody").innerHTML = rows.map((a) => `
+        <tr>
+          <td><b>#${esc(a.squad_code)}</b></td>
+          <td>${renderAthleteLink(a.id, a.name)}</td>
+          <td>${esc(a.gender)}</td>
+          <td>${a.birth_year ?? "-"}</td>
+          <td><span class="group-pill">${esc(a.squad_group || "-")}</span></td>
+          <td>${esc(a.latest_test_date || "-")}</td>
+          <td>${a.latest_height_cm != null ? `${a.latest_height_cm} cm` : "-"}</td>
+          <td>${a.latest_weight_kg != null ? `<b>${a.latest_weight_kg}</b> kg` : "-"}</td>
+          <td><button type="button" class="btn btn-outline-blue btn-sm" data-view-hist="${a.id}">查看歷史</button></td>
+        </tr>
+      `).join("") || `<tr><td colspan="9" style="color:#64748b;">沒有符合條件的運動員</td></tr>`;
 
-    document.querySelectorAll("[data-view-hist]").forEach((btn) => {
-      btn.onclick = () => openAthleteHistoryModal(Number(btn.dataset.viewHist));
+      container.querySelectorAll("[data-view-hist]").forEach((btn) => {
+        btn.onclick = () => openAthleteHistoryModal(Number(btn.dataset.viewHist));
+      });
+    };
+
+    renderRows();
+    container.querySelectorAll("[data-sort-scope='hist']").forEach((th) => {
+      th.onclick = () => {
+        toggleSort(state.histSort, th.dataset.sortKey);
+        drawHistoryCard();
+      };
     });
+    const searchEl = document.getElementById("ath-hist-search");
+    searchEl.oninput = (e) => {
+      searchQ = e.target.value;
+      renderRows();
+    };
+    const xlsxBtn = document.getElementById("export-session-xlsx");
+    if (xlsxBtn) xlsxBtn.onclick = () => withBusy(xlsxBtn, "匯出中...", () => exportCurrentSessionTemplateXlsx());
+    document.getElementById("export-session-csv").onclick = exportCurrentSessionCsv;
   };
 
-  renderRows();
-  document.getElementById("ath-hist-search").oninput = (e) => renderRows(e.target.value);
-  const xlsxBtn = document.getElementById("export-session-xlsx");
-  if (xlsxBtn) xlsxBtn.onclick = () => withBusy(xlsxBtn, "匯出中...", () => exportCurrentSessionTemplateXlsx());
-  document.getElementById("export-session-csv").onclick = exportCurrentSessionCsv;
+  drawHistoryCard();
 }
 
 function colToLetter(n) {
@@ -1820,33 +2031,44 @@ async function renderAdminTab(container) {
   }
 
   const sess = state.board?.session;
-  const athletes = state.board?.athletes || [];
+  const athletesRaw = state.board?.athletes || [];
+  const athletes = sortByState(athletesRaw, state.adminSort, {
+    no: (a) => numOrStrCode(a.test_id || a.squad_code),
+    time: (a) => a.time_label || a.scheduled_time || "",
+    group: (a) => a.batch_name || "",
+    name: (a) => a.chinese_name || a.name || "",
+    gender: (a) => a.gender || "",
+    status: (a) => STATUS_LABELS[a.flow_status] || a.flow_status || "",
+  });
 
   container.innerHTML = `
     <div class="grid-2">
       <!-- 1. Excel Athlete Import -> New Testing Session -->
       <div class="card stack-md">
-        <h3 style="margin:0;">1. 匯入運動員 Excel 建立新測試場次</h3>
-        <p style="margin:0; font-size:13px; color:#475569;">支援 <code>Template.xlsx</code>（欄位：Test Time / Group / Test ID / Chinese Name / English Name / Gender / DOB）。匯入前可預覽、修改、新增或刪除運動員，不會覆蓋任何歷史場次。</p>
-        <div class="grid-2">
+        <h3 style="margin:0;">1. 匯入運動員建立新場次</h3>
+        <div class="grid-3">
           <label class="field"><span>新場次日期</span><input id="imp-sess-date" type="date" value="${new Date().toISOString().slice(0, 10)}" /></label>
           <label class="field"><span>單車機台數</span><input id="imp-sess-bikes" type="number" value="6" min="1" max="12" /></label>
+          <label class="field"><span>新場次名稱</span><input id="imp-sess-title" type="text" value="Junior Squad Wattbike Testing" /></label>
         </div>
-        <label class="field"><span>新場次名稱</span><input id="imp-sess-title" type="text" value="Junior Squad Wattbike Testing" /></label>
-        <label class="field">
-          <span>選擇運動員名單檔案 (.xlsx / .csv)</span>
-          <input id="imp-athletes-file" type="file" accept=".xlsx,.xls,.csv" />
-        </label>
-        <div class="row-wrap">
-          <button type="button" class="btn btn-primary" id="preview-athletes-btn">預覽並匯入運動員 (Template.xlsx)</button>
-          <button type="button" class="btn btn-outline btn-sm" id="dl-tpl-athletes-btn">下載 Template.xlsx 範本</button>
-        </div>
+        ${renderExcelImportBar({
+          tplBtnId: "dl-tpl-athletes-btn",
+          tplLabel: "下載範本 (.xlsx)",
+          dropzoneId: "dz-athletes",
+          inputId: "imp-athletes-file",
+          placeholder: "拖放或選擇 Template.xlsx / .csv 檔案",
+          loadBtnId: "preview-athletes-btn",
+          loadLabel: "載入預覽",
+        })}
+        <p class="import-hint">下載 Template.xlsx 範本填寫後拖放匯入，不會覆蓋任何歷史場次。</p>
       </div>
 
-      <!-- 2. Wattbike Resistance Settings Excel Import (No Inline Editing) -->
+      <!-- 2. Wattbike Resistance Settings Excel Import -->
       <div class="card stack-md">
-        <h3 style="margin:0;">2. Wattbike 阻力設定匯入 (僅限 Excel 匯入)</h3>
-        <p style="margin:0; font-size:13px; color:#475569;">支援官方 <code>Wattbike 建議阻力設定.xlsx</code>（體重先四捨五入至整數 kg；10秒(2) 自動為左表+1；5 分鐘自選阻力）。為確保準確性，不可於系統內直接改數值，如需更改請修改原 Excel 後重新匯入。</p>
+        <div class="row-between">
+          <h3 style="margin:0;">2. Wattbike 阻力設定匯入</h3>
+          <button type="button" class="btn btn-outline btn-sm" id="view-res-readonly-btn">${ICONS.eye}<span>檢視現行阻力表</span></button>
+        </div>
         <label class="field">
           <span>套用目標</span>
           <select id="imp-res-target">
@@ -1854,15 +2076,16 @@ async function renderAdminTab(container) {
             <option value="0">更新為系統預設阻力表 (供未來新場次沿用)</option>
           </select>
         </label>
-        <label class="field">
-          <span>選擇阻力設定 Excel (.xlsx / .csv)</span>
-          <input id="imp-res-file" type="file" accept=".xlsx,.xls,.csv" />
-        </label>
-        <div class="row-wrap">
-          <button type="button" class="btn btn-primary" id="preview-res-btn">預覽並匯入阻力設定</button>
-          <button type="button" class="btn btn-outline btn-sm" id="view-res-readonly-btn">檢視現行阻力表</button>
-          <button type="button" class="btn btn-outline btn-sm" id="dl-tpl-res-btn">下載阻力表範本 (.xlsx)</button>
-        </div>
+        ${renderExcelImportBar({
+          tplBtnId: "dl-tpl-res-btn",
+          tplLabel: "下載範本 (.xlsx)",
+          dropzoneId: "dz-res",
+          inputId: "imp-res-file",
+          placeholder: "拖放或選擇阻力設定 .xlsx / .csv 檔案",
+          loadBtnId: "preview-res-btn",
+          loadLabel: "載入預覽",
+        })}
+        <p class="import-hint">下載建議阻力表範本修改後匯入（體重先四捨五入至整數 kg）。</p>
       </div>
     </div>
 
@@ -1870,20 +2093,21 @@ async function renderAdminTab(container) {
       <!-- 3. Test Protocol Management + Direct Excel Import -->
       <div class="card stack-md">
         <div class="row-between">
-          <h3 style="margin:0;">3. 匯入及管理 Test Protocol</h3>
-          <button type="button" class="btn btn-outline btn-sm" id="open-protocol-btn">手動編輯 / 調整順序</button>
+          <h3 style="margin:0;">3. Test Protocol 測試程序</h3>
+          <button type="button" class="btn btn-outline btn-sm" id="open-protocol-btn">${ICONS.sliders}<span>手動編輯</span></button>
         </div>
-        <p style="margin:0; font-size:13px; color:#475569;">可直接上傳 Test Protocol Excel 預覽並套用至本場次或系統預設程序（不影響歷史場次）。</p>
-        <label class="field">
-          <span>選擇 Test Protocol Excel (.xlsx / .csv)</span>
-          <input id="imp-proto-file" type="file" accept=".xlsx,.xls,.csv" />
-        </label>
-        <div class="row-wrap">
-          <button type="button" class="btn btn-primary" id="preview-proto-btn">預覽並匯入 Test Protocol</button>
-          <button type="button" class="btn btn-outline btn-sm" id="dl-tpl-proto-btn">下載 Protocol 範本 (.xlsx)</button>
-        </div>
+        ${renderExcelImportBar({
+          tplBtnId: "dl-tpl-proto-btn",
+          tplLabel: "下載範本 (.xlsx)",
+          dropzoneId: "dz-proto",
+          inputId: "imp-proto-file",
+          placeholder: "拖放或選擇 Test Protocol .xlsx / .csv 檔案",
+          loadBtnId: "preview-proto-btn",
+          loadLabel: "載入預覽",
+        })}
+        <p class="import-hint">拖放或選擇 Test Protocol Excel 預覽套用至本場次或預設程序。</p>
         <div class="table-wrap">
-          <table>
+          <table class="data-table">
             <thead><tr><th>順序</th><th>項目名稱</th><th>測試時間</th><th>休息倒數</th><th>阻力規則</th></tr></thead>
             <tbody>
               ${(state.board?.stages || []).map((st) => `
@@ -1892,7 +2116,7 @@ async function renderAdminTab(container) {
                   <td><b>${esc(st.stage_name)}</b></td>
                   <td>${st.work_duration_sec}s</td>
                   <td>${st.rest_after_sec}s</td>
-                  <td>${st.resistance_rule === "table+1" ? "左表 +1" : st.resistance_rule === "free" ? "自選阻力" : "左表"}</td>
+                  <td><span class="group-pill">${st.resistance_rule === "table+1" ? "左表 +1" : st.resistance_rule === "free" ? "自選阻力" : "左表"}</span></td>
                 </tr>
               `).join("")}
             </tbody>
@@ -1902,34 +2126,32 @@ async function renderAdminTab(container) {
 
       <!-- 4. Security, Export & Audit -->
       <div class="card stack-md">
-        <h3 style="margin:0;">4. 權限密碼、匯出與稽核</h3>
+        <h3 style="margin:0;">4. 匯出、權限與場次管理</h3>
         <div class="row-wrap">
-          <button type="button" class="btn btn-primary btn-sm" id="admin-export-xlsx">匯出最終測試結果 (.xlsx)</button>
-          <button type="button" class="btn btn-outline btn-sm" id="admin-export-csv">匯出本場次 CSV (備用)</button>
+          <button type="button" class="btn btn-primary btn-sm" id="admin-export-xlsx">${ICONS.download}<span>匯出最終測試結果 (.xlsx)</span></button>
+          <button type="button" class="btn btn-outline btn-sm" id="admin-export-csv">CSV (備用)</button>
           <button type="button" class="btn btn-outline btn-sm" id="admin-change-pw-btn">更改 Admin 密碼</button>
-          <button type="button" class="btn btn-outline btn-sm" id="admin-coach-pw-btn">更改 Coach 共用密碼</button>
-          <button type="button" class="btn btn-outline btn-sm" id="admin-audit-btn">查看操作稽核紀錄</button>
+          <button type="button" class="btn btn-outline btn-sm" id="admin-coach-pw-btn">更改 Coach 密碼</button>
+          <button type="button" class="btn btn-outline btn-sm" id="admin-audit-btn">稽核紀錄</button>
         </div>
-        <hr style="border:none; border-top:1px solid #e2e8f0; width:100%;" />
+        <hr style="border:none; border-top:1px solid #f1f5f9; width:100%;" />
         <div class="row-between">
-          <h3 style="margin:0;">快速建立空白新場次</h3>
-          <button type="button" class="btn btn-outline btn-sm" id="quick-new-sess-btn">+ 建立空白場次</button>
+          <h4 style="margin:0; font-size:14px;">場次封存管理</h4>
+          <button type="button" class="btn btn-outline-blue btn-sm" id="quick-new-sess-btn">${ICONS.plus}<span>建立空白場次</span></button>
         </div>
-        <hr style="border:none; border-top:1px solid #e2e8f0; width:100%;" />
-        <h4 style="margin:0; font-size:14px;">場次封存管理（封存後不在上方下拉選單顯示，資料完整保留）</h4>
         <div class="table-wrap" style="max-height:210px; overflow-y:auto;">
-          <table>
+          <table class="data-table">
             <thead><tr><th>日期</th><th>場次名稱</th><th>狀態</th><th>操作</th></tr></thead>
             <tbody>
               ${(state.allSessions || state.sessions || []).map((s) => `
                 <tr>
                   <td>${esc(s.session_date)}</td>
                   <td><b>${esc(s.title)}</b> <span style="color:#64748b;font-size:12px;">(${s.completed_count}/${s.athlete_count})</span></td>
-                  <td><span class="badge ${s.status === "archived" ? "st-absent" : "st-completed"}">${s.status === "archived" ? "已封存" : "啟用中"}</span></td>
+                  <td><span class="status-chip ${s.status === "archived" ? "st-absent" : "st-completed"}">${s.status === "archived" ? "已封存" : "啟用中"}</span></td>
                   <td>
                     ${s.status === "archived"
                       ? `<button type="button" class="btn btn-outline btn-sm" data-sess-status="${s.id}:active">還原啟用</button>`
-                      : `<button type="button" class="btn btn-warn btn-sm" data-sess-status="${s.id}:archived">封存</button>`}
+                      : `<button type="button" class="btn btn-outline-warn btn-sm" data-sess-status="${s.id}:archived">封存</button>`}
                   </td>
                 </tr>
               `).join("")}
@@ -1940,29 +2162,40 @@ async function renderAdminTab(container) {
     </div>
 
     <!-- 5. In-Session Athlete List Management -->
-    <div class="card stack-md" style="margin-top:14px;">
-      <div class="row-between">
+    <div class="data-card" style="margin-top:14px;">
+      <div class="data-card-head">
         <h3 style="margin:0;">5. 本場次運動員名單管理 (${esc(sess?.title || "")} · 共 ${athletes.length} 人)</h3>
-        <button type="button" class="btn btn-primary btn-sm" id="add-sess-ath-btn">+ 新增運動員至本場次</button>
+        <button type="button" class="btn btn-primary btn-sm" id="add-sess-ath-btn">${ICONS.plus}<span>新增運動員</span></button>
       </div>
-      <div class="table-wrap" style="max-height:360px; overflow-y:auto;">
-        <table>
-          <thead><tr><th>Test ID</th><th>時間</th><th>組別</th><th>中文姓名</th><th>英文姓名</th><th>性別</th><th>狀態</th><th>管理操作</th></tr></thead>
+      <div class="table-wrap" style="max-height:420px; overflow-y:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              ${sortTh("Test ID", "no", state.adminSort, "admin")}
+              ${sortTh("時間", "time", state.adminSort, "admin")}
+              ${sortTh("組別", "group", state.adminSort, "admin")}
+              ${sortTh("運動員", "name", state.adminSort, "admin")}
+              ${sortTh("性別", "gender", state.adminSort, "admin")}
+              ${sortTh("狀態", "status", state.adminSort, "admin")}
+              <th>管理操作</th>
+            </tr>
+          </thead>
           <tbody>
             ${athletes.map((a) => `
               <tr>
-                <td><b>${esc(a.test_id || a.squad_code)}</b></td>
+                <td><b>#${esc(a.test_id || a.squad_code)}</b></td>
                 <td>${esc(a.time_label || a.scheduled_time || "-")}</td>
-                <td>${esc(a.batch_name || "-")}</td>
-                <td><b>${esc(a.chinese_name || a.name)}</b></td>
-                <td>${esc(a.english_name || "-")}</td>
+                <td><span class="group-pill">${esc(a.batch_name || "-")}</span></td>
+                <td>${renderAthleteLink(a.athlete_id, a.chinese_name || a.name, a.english_name)}</td>
                 <td>${esc(a.gender)}</td>
                 <td><span class="status-chip st-${esc(a.flow_status)}">${STATUS_LABELS[a.flow_status] || a.flow_status}</span></td>
-                <td class="row-wrap">
-                  <button type="button" class="btn btn-outline btn-sm" data-edit-ath="${a.athlete_id}">編輯</button>
-                  ${a.exec_status === "not_started"
-                    ? `<button type="button" class="btn btn-danger btn-sm" data-del-ath="${a.athlete_id}:${esc(a.name)}">移除</button>`
-                    : `<button type="button" class="btn btn-warn btn-sm" data-del-rec="${a.athlete_id}:${esc(a.name)}">重設/刪成績</button>`}
+                <td>
+                  <div class="row-wrap" style="gap:6px;">
+                    <button type="button" class="btn btn-outline-blue btn-sm" data-edit-ath="${a.athlete_id}">編輯</button>
+                    ${a.exec_status === "not_started"
+                      ? `<button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;" data-del-ath="${a.athlete_id}:${esc(a.name)}">移除</button>`
+                      : `<button type="button" class="btn btn-outline-warn btn-sm" data-del-rec="${a.athlete_id}:${esc(a.name)}">重設/刪成績</button>`}
+                  </div>
                 </td>
               </tr>
             `).join("")}
@@ -1971,6 +2204,20 @@ async function renderAdminTab(container) {
       </div>
     </div>
   `;
+
+  bindExcelDropzone("dz-athletes", "imp-athletes-file", "拖放或選擇 Template.xlsx / .csv 檔案");
+  bindExcelDropzone("dz-res", "imp-res-file", "拖放或選擇阻力設定 .xlsx / .csv 檔案");
+  bindExcelDropzone("dz-proto", "imp-proto-file", "拖放或選擇 Test Protocol .xlsx / .csv 檔案");
+
+  container.querySelectorAll("[data-sort-scope='admin']").forEach((th) => {
+    th.onclick = () => {
+      toggleSort(state.adminSort, th.dataset.sortKey);
+      renderAdminTab(container);
+    };
+  });
+  container.querySelectorAll("[data-view-hist]").forEach((btn) => {
+    btn.onclick = () => openAthleteHistoryModal(Number(btn.dataset.viewHist));
+  });
 
   document.getElementById("admin-export-xlsx").onclick = (e) => withBusy(e.currentTarget, "匯出中...", () => exportCurrentSessionTemplateXlsx());
   document.getElementById("admin-export-csv").onclick = exportCurrentSessionCsv;
@@ -2036,10 +2283,10 @@ async function renderAdminTab(container) {
 
   // Excel Athlete Import Preview
   document.getElementById("preview-athletes-btn").onclick = async () => {
-    const fileInput = document.getElementById("imp-athletes-file");
-    if (!fileInput.files.length) { toast("請先選擇運動員 Excel 檔案", "err"); return; }
+    const file = getImportFile("imp-athletes-file");
+    if (!file) { toast("請先選擇運動員 Excel 檔案", "err"); return; }
     try {
-      const buf = await fileInput.files[0].arrayBuffer();
+      const buf = await file.arrayBuffer();
       const parsed = window.WattbikeExcel.parseAthleteWorkbook(buf);
       openAthleteImportPreviewModal(
         parsed.rows,
@@ -2054,11 +2301,11 @@ async function renderAdminTab(container) {
 
   // Resistance Excel Import Preview
   document.getElementById("preview-res-btn").onclick = async () => {
-    const fileInput = document.getElementById("imp-res-file");
-    if (!fileInput.files.length) { toast("請先選擇阻力設定 Excel 檔案", "err"); return; }
+    const file = getImportFile("imp-res-file");
+    if (!file) { toast("請先選擇阻力設定 Excel 檔案", "err"); return; }
     const targetSid = Number(document.getElementById("imp-res-target").value);
     try {
-      const buf = await fileInput.files[0].arrayBuffer();
+      const buf = await file.arrayBuffer();
       const parsed = window.WattbikeExcel.parseResistanceWorkbook(buf);
       openResistancePreviewModal(parsed.rules, parsed.errors, targetSid);
     } catch (err) { toast(err.message, "err"); }
@@ -2083,10 +2330,10 @@ async function renderAdminTab(container) {
 
   document.getElementById("open-protocol-btn").onclick = () => openProtocolManagerModal(container);
   document.getElementById("preview-proto-btn").onclick = async () => {
-    const fileInput = document.getElementById("imp-proto-file");
-    if (!fileInput.files.length) { toast("請先選擇 Test Protocol Excel 檔案", "err"); return; }
+    const file = getImportFile("imp-proto-file");
+    if (!file) { toast("請先選擇 Test Protocol Excel 檔案", "err"); return; }
     try {
-      const parsed = window.WattbikeExcel.parseProtocolWorkbook(await fileInput.files[0].arrayBuffer());
+      const parsed = window.WattbikeExcel.parseProtocolWorkbook(await file.arrayBuffer());
       if (parsed.errors.length) { toast(parsed.errors[0], "err"); return; }
       openProtocolManagerModal(container, parsed.stages);
     } catch (err) { toast(err.message, "err"); }
