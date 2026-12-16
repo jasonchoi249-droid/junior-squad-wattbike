@@ -1,6 +1,8 @@
 const OFFLINE_QUEUE_KEY = "wb_ghp_offline_queue_v1";
 const STAGE_DRAFTS_KEY = "wb_ghp_stage_drafts_v1";
 const GAS_URL_KEY = "wb_gas_url_v1";
+const LOCAL_REST_TIMERS_KEY = "wb_ghp_local_rest_timers_v1";
+const WAKELOCK_PREF_KEY = "wb_ghp_wakelock_v1";
 
 // Support ?api=https://script.google.com/... query param for easy one-link coach onboarding
 (function captureApiParam() {
@@ -59,8 +61,10 @@ const state = {
   collapsedExecs: {},
   selectedStagePerExec: {},
   stageDrafts: JSON.parse(localStorage.getItem(STAGE_DRAFTS_KEY) || "{}"),
+  localRestTimers: JSON.parse(localStorage.getItem(LOCAL_REST_TIMERS_KEY) || "{}"),
   offlineQueue: JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || "[]"),
   soundEnabled: true,
+  wakeLockEnabled: localStorage.getItem(WAKELOCK_PREF_KEY) !== "0",
   alertedTimers: new Set(),
   athletesAll: [],
   inFlightWrites: 0,
@@ -85,20 +89,145 @@ function toast(msg, type = "info") {
   setTimeout(() => el.remove(), 3600);
 }
 
-function beep(freq = 880, durationMs = 180) {
-  if (!state.soundEnabled) return;
+let sharedAudioCtx = null;
+let wakeLockSentinel = null;
+
+function unlockAudio() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+    if (sharedAudioCtx.state === "suspended") sharedAudioCtx.resume().catch(() => {});
+    return sharedAudioCtx;
+  } catch (_) {
+    return null;
+  }
+}
+
+function playTone(freq = 880, durationMs = 180, delayMs = 0, volume = 0.24) {
+  try {
+    const ctx = unlockAudio();
+    if (!ctx) return;
+    const startAt = ctx.currentTime + delayMs / 1000;
+    const stopAt = startAt + durationMs / 1000;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
-    osc.frequency.value = freq;
-    gain.gain.value = 0.12;
+    osc.frequency.setValueAtTime(freq, startAt);
+    gain.gain.setValueAtTime(volume, startAt);
+    gain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
-    setTimeout(() => { osc.stop(); ctx.close(); }, durationMs);
+    osc.start(startAt);
+    osc.stop(stopAt + 0.02);
   } catch (_) {}
+}
+
+function beep(freq = 880, durationMs = 180) {
+  if (!state.soundEnabled) return;
+  playTone(freq, durationMs, 0, 0.2);
+}
+
+function safeVibrate(pattern) {
+  try {
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+    navigator.vibrate?.(pattern);
+  } catch (_) {}
+}
+
+function playTimerAlert(kind) {
+  if (kind === "pre10") {
+    if (state.soundEnabled) {
+      playTone(740, 160, 0, 0.24);
+      playTone(740, 160, 220, 0.24);
+    }
+    safeVibrate([120, 80, 120]);
+  } else if (kind === "tick321") {
+    if (state.soundEnabled) {
+      playTone(880, 110, 0, 0.22);
+    }
+    safeVibrate(60);
+  } else if (kind === "done") {
+    if (state.soundEnabled) {
+      playTone(880, 160, 0, 0.28);
+      playTone(1175, 180, 190, 0.28);
+      playTone(1568, 280, 400, 0.3);
+    }
+    safeVibrate([220, 100, 220, 100, 350]);
+  }
+}
+
+function saveLocalRestTimers() {
+  try {
+    localStorage.setItem(LOCAL_REST_TIMERS_KEY, JSON.stringify(state.localRestTimers));
+  } catch (_) {}
+}
+
+function getActiveRestInfo(occ, stagesMeta = []) {
+  if (!occ) return null;
+  const execId = occ.execution_id;
+  if (occ.exec_status === "completed" || occ.flow_status === "dnf") {
+    if (state.localRestTimers[execId]) {
+      delete state.localRestTimers[execId];
+      saveLocalRestTimers();
+    }
+    return null;
+  }
+  const local = state.localRestTimers[execId];
+  const results = [...(occ.stage_results || [])].sort((a, b) => Number(a.stage_order) - Number(b.stage_order));
+  if (local) {
+    const localSr = results.find((s) => Number(s.stage_order) === Number(local.stageOrder));
+    if (localSr?.rest_ends_at && local.optimistic) {
+      local.endsAt = localSr.rest_ends_at;
+      local.optimistic = false;
+      saveLocalRestTimers();
+    }
+  }
+  for (let i = results.length - 1; i >= 0; i--) {
+    const s = results[i];
+    const order = Number(s.stage_order);
+    const meta = stagesMeta.find((m) => Number(m.stage_order) === order);
+    if (!meta || Number(meta.rest_after_sec) <= 0) continue;
+    const endsAt = s.rest_ends_at || (local && Number(local.stageOrder) === order ? local.endsAt : null);
+    if (!endsAt) continue;
+    const laterStarted = results.some((o) => Number(o.stage_order) > order && (o.rest_started_at != null || o.stage_status === "completed"))
+      || (local && Number(local.stageOrder) > order);
+    if (laterStarted) continue;
+    return {
+      stageOrder: order,
+      stageName: meta.stage_name || s.stage_key,
+      endsAt,
+      rem: secondsUntil(endsAt),
+      stageSaved: s.stage_status === "completed",
+    };
+  }
+  return null;
+}
+
+function hasActiveRestTimer() {
+  if (state.activeTab !== "station-d" || !state.board) return false;
+  const stagesMeta = state.board.stages || [];
+  return (state.board.athletes || []).some((a) => {
+    if (a.exec_status !== "in_progress") return false;
+    const info = getActiveRestInfo(a, stagesMeta);
+    return Boolean(info && secondsUntil(info.endsAt) > -30);
+  });
+}
+
+async function syncWakeLock() {
+  if (!("wakeLock" in navigator)) return;
+  const needLock = state.wakeLockEnabled && !document.hidden && hasActiveRestTimer();
+  if (needLock) {
+    if (!wakeLockSentinel) {
+      try {
+        wakeLockSentinel = await navigator.wakeLock.request("screen");
+        wakeLockSentinel.addEventListener("release", () => { wakeLockSentinel = null; });
+      } catch (_) {}
+    }
+  } else if (wakeLockSentinel) {
+    try { await wakeLockSentinel.release(); } catch (_) {}
+    wakeLockSentinel = null;
+  }
 }
 
 function formatSeconds(sec) {
@@ -272,6 +401,13 @@ async function loadBoard() {
   const badge = document.getElementById("ws-badge");
   try {
     state.board = await gasApi("get_board", { session_id: state.currentSessionId });
+    const stagesMeta = state.board.stages || [];
+    (state.board.athletes || []).forEach((a) => {
+      if (a.execution_id && state.localRestTimers[a.execution_id]) {
+        getActiveRestInfo(a, stagesMeta);
+      }
+    });
+    syncWakeLock();
     if (badge) badge.classList.add("hidden");
   } catch (err) {
     if (badge) {
@@ -321,6 +457,7 @@ function switchTab(tab) {
   document.querySelectorAll("#main-tabs .tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   state.activeTab = tab;
   renderCurrentTab();
+  syncWakeLock();
 }
 
 function renderCurrentTab() {
@@ -694,6 +831,34 @@ function renderStationD(container) {
   const myTesting = allTesting.filter((a) => a.active_coach_id === state.user?.id);
   const shownTesting = state.testingScope === "all" ? allTesting : (myTesting.length || state.testingScope === "mine" ? myTesting : allTesting);
 
+  const sortedForBar = [...shownTesting].sort((a, b) => {
+    const ra = getActiveRestInfo(a, stagesMeta);
+    const rb = getActiveRestInfo(b, stagesMeta);
+    if (ra && !rb) return -1;
+    if (!ra && rb) return 1;
+    if (ra && rb) return ra.rem - rb.rem;
+    return 0;
+  });
+
+  const wakeSupported = "wakeLock" in navigator;
+  const stickyTimerBarHtml = shownTesting.length ? `
+    <div class="sticky-timer-bar" aria-label="進行中測試倒數總覽">
+      <div class="timer-nav-strip">
+        ${sortedForBar.map((occ) => {
+          const info = getActiveRestInfo(occ, stagesMeta);
+          if (info) {
+            const cls = info.rem <= 0 ? "is-ready" : info.rem <= 10 ? "is-urgent" : "is-resting";
+            const txt = info.rem <= 0 ? "可開波 ✓" : `休 ${formatSeconds(info.rem)}`;
+            return `<button type="button" class="timer-nav-pill ${cls}" data-jump-exec="${esc(occ.execution_id)}"><span>#${esc(occ.squad_code)} ${esc(occ.name)}</span><span data-countdown-ends="${esc(info.endsAt)}" data-pill-mode="short">${txt}</span></button>`;
+          }
+          const done = occ.stage_results.filter((x) => x.stage_status === "completed").length;
+          return `<button type="button" class="timer-nav-pill" data-jump-exec="${esc(occ.execution_id)}"><span>#${esc(occ.squad_code)} ${esc(occ.name)}</span><span>${done}/${stagesMeta.length} 段</span></button>`;
+        }).join("")}
+      </div>
+      ${wakeSupported ? `<button type="button" class="btn btn-outline btn-sm wakelock-btn" id="wakelock-toggle-btn" title="倒數期間防止手機自動鎖屏">${state.wakeLockEnabled ? "🔆 防鎖屏：開" : "🌙 防鎖屏：關"}</button>` : ""}
+    </div>
+  ` : "";
+
   container.innerHTML = `
     ${renderFilterBar()}
 
@@ -726,6 +891,8 @@ function renderStationD(container) {
         <button type="button" class="btn btn-outline btn-sm" id="expand-all-btn">全部展開</button>
       </div>
     </div>
+
+    ${stickyTimerBarHtml}
 
     ${shownTesting.length ? `
       <div class="grid-bikes">
@@ -762,7 +929,36 @@ function renderStationD(container) {
     renderStationD(container);
   };
 
+  const wakeBtn = document.getElementById("wakelock-toggle-btn");
+  if (wakeBtn) {
+    wakeBtn.onclick = () => {
+      state.wakeLockEnabled = !state.wakeLockEnabled;
+      localStorage.setItem(WAKELOCK_PREF_KEY, state.wakeLockEnabled ? "1" : "0");
+      wakeBtn.textContent = state.wakeLockEnabled ? "🔆 防鎖屏：開" : "🌙 防鎖屏：關";
+      syncWakeLock();
+      toast(state.wakeLockEnabled ? "倒數期間將自動防止手機鎖屏" : "已關閉自動防鎖屏", "info");
+    };
+  }
+
+  container.querySelectorAll("[data-jump-exec]").forEach((btn) => {
+    btn.onclick = () => {
+      const execId = btn.dataset.jumpExec;
+      const wasCollapsed = Boolean(state.collapsedExecs[execId]);
+      if (wasCollapsed) {
+        state.collapsedExecs[execId] = false;
+        renderStationD(container);
+      }
+      const card = container.querySelector(`[data-exec-card="${CSS.escape(execId)}"]`);
+      if (card) {
+        card.scrollIntoView({ behavior: "smooth", block: "center" });
+        card.classList.add("card-flash");
+        setTimeout(() => card.classList.remove("card-flash"), 1400);
+      }
+    };
+  });
+
   bindTestingCardEvents(container);
+  syncWakeLock();
 }
 
 function openStartModelModal(ath, stationContainer) {
@@ -816,22 +1012,27 @@ function renderTestingCard(occ, stagesMeta) {
   const lockedByOther = occ.lock_active && occ.active_coach_id && occ.active_coach_id !== state.user.id;
   const lockedCompleted = occ.exec_status === "completed" && state.user.role !== "admin";
   const readOnly = lockedByOther || lockedCompleted;
-  const isResting = sr?.rest_started_at != null;
-  const restRem = sr?.rest_ends_at ? secondsUntil(sr.rest_ends_at) : 0;
+
+  const localTimer = state.localRestTimers[execId];
+  const localForStage = localTimer && Number(localTimer.stageOrder) === Number(activeOrder) ? localTimer : null;
+  const isResting = sr?.rest_started_at != null || Boolean(localForStage);
+  const stageEndsAt = sr?.rest_ends_at || localForStage?.endsAt || null;
+  const restRem = stageEndsAt ? secondsUntil(stageEndsAt) : 0;
   const hasRestPhase = Number(stMeta.rest_after_sec) > 0;
   const isCollapsed = Boolean(state.collapsedExecs[execId]);
   const doneCount = occ.stage_results.filter((x) => x.stage_status === "completed").length;
 
-  // Keep latest active rest timer visible in header when collapsed
-  const activeRestStage = occ.stage_results.find((s) => s.stage_status === "resting" && s.rest_ends_at);
-  const headRestBadge = activeRestStage?.rest_ends_at
-    ? `<span class="badge badge-warn" data-countdown-ends="${esc(activeRestStage.rest_ends_at)}">休 ${formatSeconds(secondsUntil(activeRestStage.rest_ends_at))}</span>`
+  const activeRest = getActiveRestInfo(occ, stagesMeta);
+  const incomingRest = !isResting && activeRest && activeRest.stageOrder === Number(activeOrder) - 1 ? activeRest : null;
+
+  const headRestBadge = activeRest
+    ? `<span class="badge ${activeRest.rem <= 0 ? "st-completed" : "badge-warn"}" data-countdown-ends="${esc(activeRest.endsAt)}">${activeRest.rem <= 0 ? "休息完 ✓" : `休 ${formatSeconds(activeRest.rem)}`}</span>`
     : `<span class="badge st-testing">${doneCount}/${stagesMeta.length} 段</span>`;
 
   let cardClass = "bike-card active";
   if (isCollapsed) cardClass += " collapsed";
-  if (isResting && hasRestPhase && restRem <= 0 && sr.stage_status !== "completed") cardClass += " rest-done";
-  else if (isResting && hasRestPhase && restRem <= 10) cardClass += " resting-urgent";
+  if (activeRest && activeRest.rem <= 0) cardClass += " rest-done";
+  else if (activeRest && activeRest.rem > 0 && activeRest.rem <= 10) cardClass += " resting-urgent";
 
   const draftKey = `${execId}:${activeOrder}`;
   const draft = state.stageDrafts[draftKey] || {};
@@ -841,6 +1042,7 @@ function renderTestingCard(occ, stagesMeta) {
   const valAP = draft.avg_power_w ?? (sr?.avg_power_w ?? "");
   const valPC = draft.peak_cadence_rpm ?? (sr?.peak_cadence_rpm ?? "");
   const valAC = draft.avg_cadence_rpm ?? (sr?.avg_cadence_rpm ?? "");
+  const restMinutes = hasRestPhase ? Number(stMeta.rest_after_sec) / 60 : 0;
 
   return `
     <div class="${cardClass}" data-exec-card="${esc(execId)}">
@@ -893,28 +1095,55 @@ function renderTestingCard(occ, stagesMeta) {
           }).join("")}
         </div>
 
-        ${!isResting ? `
+        ${!isResting ? (incomingRest ? `
+          <div class="timer-box ${incomingRest.rem <= 0 ? "ready" : incomingRest.rem <= 10 ? "urgent" : ""}" data-timer-box-ends="${esc(incomingRest.endsAt)}" data-athlete-label="#${esc(occ.squad_code)} ${esc(occ.name)}" data-next-stage="${esc(stMeta.stage_name)}">
+            <div style="font-size:12px; font-weight:700;" data-timer-status="1">
+              ${incomingRest.rem <= 0 ? `休息時間已達標 — 可以開始 ${esc(stMeta.stage_name)}！` : `休息倒數中 — 距離 ${esc(stMeta.stage_name)} 開始還有`}
+            </div>
+            <div class="timer-clock" data-countdown-ends="${esc(incomingRest.endsAt)}">${incomingRest.rem <= 0 ? "00:00" : formatSeconds(incomingRest.rem)}</div>
+          </div>
+
+          <div class="next-prep-box">
+            <div class="next-prep-title">下一段準備：${esc(stMeta.stage_name)}${recRes.mode === "table+1" ? " (左表+1)" : ""}</div>
+            <div class="next-prep-setting">${isFreeRes ? `自選阻力${stMeta.cadence_note ? " · " + esc(stMeta.cadence_note) : ""}` : `風門 ${displayAir} ／ 阻力 ${displayMag}`}</div>
+            <div class="next-prep-cue">趁休息調整好單車設定</div>
+          </div>
+
+          <button type="button"
+            class="${incomingRest.rem <= 0 ? "btn btn-success btn-lg btn-ready-pulse" : "btn btn-outline-warn btn-lg"}"
+            data-start-rest="${esc(execId)}:${activeOrder}"
+            data-prev-rest-ends="${esc(incomingRest.endsAt)}"
+            data-stage-name="${esc(stMeta.stage_name)}"
+            data-rest-min="${restMinutes}"
+            data-ready-btn="1"
+            data-was-waiting="${incomingRest.rem > 0 ? "1" : "0"}"
+            ${lockedByOther ? "disabled" : ""}>
+            ${incomingRest.rem <= 0
+              ? (hasRestPhase ? `完成「${esc(stMeta.stage_name)}」及開始休息 (${restMinutes} 分鐘倒數)` : `完成「${esc(stMeta.stage_name)}」並輸入最後成績`)
+              : (hasRestPhase ? `提早完成「${esc(stMeta.stage_name)}」並開始休息` : `提早完成「${esc(stMeta.stage_name)}」並輸入成績`)}
+          </button>
+        ` : `
           <div class="stack-sm" style="background:#f8fafc; padding:12px; border-radius:12px; border:1px solid #e2e8f0;">
             <div class="row-between">
               <b>目前階段：${esc(stMeta.stage_name)}</b>
-              <span style="font-size:12px; color:#475569;">${hasRestPhase ? `完成後自動休息 ${Number(stMeta.rest_after_sec) / 60} 分鐘` : "最後一段測試"}</span>
+              <span style="font-size:12px; color:#475569;">${hasRestPhase ? `完成後自動休息 ${restMinutes} 分鐘` : "最後一段測試"}</span>
             </div>
-            <button type="button" class="btn btn-success btn-lg" data-start-rest="${esc(execId)}:${activeOrder}" ${lockedByOther ? "disabled" : ""}>
-              ${hasRestPhase ? `完成及開始休息 (${Number(stMeta.rest_after_sec) / 60} 分鐘倒數)` : "完成測試並輸入最後成績"}
+            <button type="button" class="btn btn-success btn-lg" data-start-rest="${esc(execId)}:${activeOrder}" data-stage-name="${esc(stMeta.stage_name)}" ${lockedByOther ? "disabled" : ""}>
+              ${hasRestPhase ? `完成及開始休息 (${restMinutes} 分鐘倒數)` : "完成測試並輸入最後成績"}
             </button>
           </div>
-        ` : `
-          ${hasRestPhase ? `
-            <div class="timer-box ${restRem <= 0 ? "ready" : restRem <= 10 ? "urgent" : ""}" data-timer-box-ends="${esc(sr.rest_ends_at)}">
-              <div style="font-size:12px; font-weight:700;">
+        `) : `
+          ${hasRestPhase && stageEndsAt ? `
+            <div class="timer-box ${restRem <= 0 ? "ready" : restRem <= 10 ? "urgent" : ""}" data-timer-box-ends="${esc(stageEndsAt)}" data-athlete-label="#${esc(occ.squad_code)} ${esc(occ.name)}" data-stage-name="${esc(stMeta.stage_name)}">
+              <div style="font-size:12px; font-weight:700;" data-timer-status="1">
                 ${restRem <= 0 ? "休息時間已達標 — 可開始下一段測試" : `休息倒數中 (${esc(stMeta.stage_name)} 完成)`}
               </div>
-              <div class="timer-clock" data-countdown-ends="${esc(sr.rest_ends_at)}">${restRem <= 0 ? "00:00" : formatSeconds(restRem)}</div>
-              ${restRem <= 0 && sr.stage_status !== "completed" ? `<div style="font-size:12px; color:#b45309; font-weight:700;">請記得按下方「儲存本段成績」</div>` : ""}
+              <div class="timer-clock" data-countdown-ends="${esc(stageEndsAt)}">${restRem <= 0 ? "00:00" : formatSeconds(restRem)}</div>
+              ${restRem <= 0 && sr?.stage_status !== "completed" ? `<div style="font-size:12px; color:#b45309; font-weight:700;">請記得按下方「儲存本段成績」</div>` : ""}
             </div>
-          ` : `<div class="alert alert-info">請輸入 5min 測試成績並按「儲存並完成全部測試」</div>`}
+          ` : `<div class="alert alert-info">請輸入 ${esc(stMeta.stage_name)} 測試成績並按「儲存並完成全部測試」</div>`}
 
-          <form class="stack-sm" data-save-stage-form="${esc(execId)}:${activeOrder}" data-version="${sr.version}">
+          <form class="stack-sm" data-save-stage-form="${esc(execId)}:${activeOrder}" data-version="${sr?.version ?? 1}">
             <div class="metrics-grid">
               <label class="field"><span>風門 (Air)</span><input type="number" step="0.5" inputmode="decimal" name="air_brake" value="${esc(valAir)}" /></label>
               <label class="field"><span>阻力 (Magnet)</span><input type="number" step="0.5" inputmode="decimal" name="magnet_brake" value="${esc(valMag)}" /></label>
@@ -930,9 +1159,9 @@ function renderTestingCard(occ, stagesMeta) {
             </div>
             <div class="row-wrap">
               <button type="submit" class="btn btn-primary" style="flex:1;" ${readOnly ? "disabled" : ""}>
-                ${lockedCompleted ? "已完成並鎖定 (僅管理員可改)" : sr.stage_status === "completed" ? "更新本段成績" : activeOrder === stagesMeta.length ? "儲存並完成全部測試" : "儲存本段成績"}
+                ${lockedCompleted ? "已完成並鎖定 (僅管理員可改)" : sr?.stage_status === "completed" ? "更新本段成績" : activeOrder === stagesMeta.length ? "儲存並完成全部測試" : "儲存本段成績"}
               </button>
-              ${sr.stage_status === "completed" && activeOrder < stagesMeta.length ? `<button type="button" class="btn btn-outline" data-pick-stage="${esc(execId)}:${activeOrder + 1}">前往下一段 →</button>` : ""}
+              ${sr?.stage_status === "completed" && activeOrder < stagesMeta.length ? `<button type="button" class="btn btn-outline" data-pick-stage="${esc(execId)}:${activeOrder + 1}">前往下一段 →</button>` : ""}
             </div>
           </form>
         `}
@@ -1005,15 +1234,62 @@ function bindTestingCardEvents(container) {
       const idx = btn.dataset.startRest.lastIndexOf(":");
       const execId = btn.dataset.startRest.slice(0, idx);
       const order = Number(btn.dataset.startRest.slice(idx + 1));
-      await withBusy(btn, "啟動倒數...", async () => {
-        try {
-          await gasApi("start_rest", { execution_id: execId, stage_order: order });
-          state.selectedStagePerExec[execId] = order;
-          beep(660, 140);
-          await loadBoard();
+      const prevRestEnds = btn.dataset.prevRestEnds;
+      const stageName = btn.dataset.stageName || `第 ${order} 段`;
+
+      if (prevRestEnds) {
+        const remPrev = secondsUntil(prevRestEnds);
+        if (remPrev > 0) {
+          if (!confirm(`休息尚餘 ${formatSeconds(remPrev)}，確定要提早完成「${stageName}」並進入下一段？`)) return;
+        }
+      }
+
+      unlockAudio();
+      beep(660, 140);
+
+      const stagesMeta = state.board?.stages || [];
+      const stMeta = stagesMeta.find((s) => Number(s.stage_order) === order);
+      const occ = state.board?.athletes?.find((a) => a.execution_id === execId);
+      const sr = occ?.stage_results?.find((s) => Number(s.stage_order) === order);
+      const restSec = Number(stMeta?.rest_after_sec || 0);
+      const nowIso = new Date().toISOString();
+      const endsIso = restSec > 0 ? new Date(Date.now() + restSec * 1000).toISOString() : null;
+
+      if (sr) {
+        sr.rest_started_at = nowIso;
+        if (endsIso) sr.rest_ends_at = endsIso;
+        if (sr.stage_status !== "completed") sr.stage_status = "resting";
+      }
+      state.localRestTimers[execId] = { stageOrder: order, startedAt: nowIso, endsAt: endsIso, optimistic: true };
+      saveLocalRestTimers();
+      state.selectedStagePerExec[execId] = order;
+
+      renderStationD(container);
+      syncWakeLock();
+
+      state.inFlightWrites += 1;
+      try {
+        await gasApi("start_rest", { execution_id: execId, stage_order: order });
+        await loadBoard();
+        if (!isUserActivelyTyping() && state.activeTab === "station-d") {
           renderStationD(container);
-        } catch (err) { toast(err.message, "err"); }
-      });
+        }
+      } catch (err) {
+        if (!navigator.onLine || (err.message && err.message.includes("Failed to fetch"))) {
+          queueOffline("start_rest", { execution_id: execId, stage_order: order });
+          toast("網絡離線，倒數繼續進行，恢復連線後自動同步", "info");
+        } else {
+          delete state.localRestTimers[execId];
+          saveLocalRestTimers();
+          toast(err.message || "啟動倒數失敗", "err");
+          try {
+            await loadBoard();
+            if (state.activeTab === "station-d") renderStationD(container);
+          } catch (_) {}
+        }
+      } finally {
+        state.inFlightWrites = Math.max(0, state.inFlightWrites - 1);
+      }
     };
   });
 
@@ -1034,6 +1310,7 @@ function bindTestingCardEvents(container) {
 
     form.onsubmit = async (e) => {
       e.preventDefault();
+      unlockAudio();
       const submitBtn = form.querySelector('button[type="submit"]');
       await withBusy(submitBtn, "儲存中...", async () => {
         const fd = new FormData(form);
@@ -1049,15 +1326,38 @@ function bindTestingCardEvents(container) {
           avg_cadence_rpm: numOrNull("avg_cadence_rpm"),
           expected_version: Number(form.dataset.version),
         };
+        const stagesMeta = state.board?.stages || [];
+        const stMeta = stagesMeta.find((s) => Number(s.stage_order) === order);
+        const occ = state.board?.athletes?.find((a) => a.execution_id === execId);
+        const sr = occ?.stage_results?.find((s) => Number(s.stage_order) === order);
+        const existingLocal = state.localRestTimers[execId];
+        const preservedEnds = sr?.rest_ends_at || (existingLocal && Number(existingLocal.stageOrder) === order ? existingLocal.endsAt : null);
+
         try {
           const res = await gasApi("save_stage", payload);
           delete state.stageDrafts[draftKey];
           saveDrafts();
           if (res.exec_status === "completed") {
+            delete state.localRestTimers[execId];
+            saveLocalRestTimers();
             toast("已完成全部測試並鎖定成績！", "ok");
-            beep(988, 220);
+            playTimerAlert("done");
           } else {
-            toast(`第 ${order} 段成績已儲存`, "ok");
+            if (Number(stMeta?.rest_after_sec || 0) > 0 && preservedEnds) {
+              state.localRestTimers[execId] = {
+                stageOrder: order,
+                startedAt: sr?.rest_started_at || new Date().toISOString(),
+                endsAt: preservedEnds,
+                optimistic: false,
+              };
+              saveLocalRestTimers();
+            }
+            if (order < stagesMeta.length) {
+              state.selectedStagePerExec[execId] = order + 1;
+              toast(`第 ${order} 段成績已儲存，已進入下一段準備`, "ok");
+            } else {
+              toast(`第 ${order} 段成績已儲存`, "ok");
+            }
           }
           await loadBoard();
           renderStationD(container);
@@ -2165,20 +2465,79 @@ function showModal(title, html) {
 function closeModal() { document.getElementById("modal-backdrop").classList.add("hidden"); }
 
 setInterval(() => {
+  // 1. Drift-proof alert evaluation for active testing athletes (works even if card is collapsed or offscreen)
+  if (state.board?.athletes) {
+    const stagesMeta = state.board.stages || [];
+    const watched = state.board.athletes.filter((a) => {
+      if (a.exec_status !== "in_progress") return false;
+      return state.testingScope === "all" || a.active_coach_id === state.user?.id;
+    });
+    watched.forEach((occ) => {
+      const info = getActiveRestInfo(occ, stagesMeta);
+      if (!info) return;
+      const ends = info.endsAt;
+      const rem = secondsUntil(ends);
+      if (rem <= 10 && rem > 3 && !state.alertedTimers.has(`${ends}:10`)) {
+        state.alertedTimers.add(`${ends}:10`);
+        playTimerAlert("pre10");
+      }
+      if ((rem === 3 || rem === 2 || rem === 1) && !state.alertedTimers.has(`${ends}:${rem}`)) {
+        state.alertedTimers.add(`${ends}:${rem}`);
+        playTimerAlert("tick321");
+      }
+      if (rem <= 0 && rem >= -5 && !state.alertedTimers.has(`${ends}:0`)) {
+        state.alertedTimers.add(`${ends}:0`);
+        playTimerAlert("done");
+        toast(`⏰ #${occ.squad_code} ${occ.name} 休息完畢，可開始下一段！`, "ok");
+      }
+    });
+  }
+
+  // 2. Live DOM countdown updates (in-place without re-rendering inputs)
   document.querySelectorAll("[data-countdown-ends]").forEach((el) => {
     const ends = el.dataset.countdownEnds;
     const rem = secondsUntil(ends);
     if (el.classList.contains("timer-clock")) {
       el.textContent = rem <= 0 ? "00:00" : formatSeconds(rem);
       const box = el.closest("[data-timer-box-ends]");
-      if (box) { box.classList.toggle("ready", rem <= 0); box.classList.toggle("urgent", rem > 0 && rem <= 10); }
-      if (rem === 10 && !state.alertedTimers.has(`${ends}:10`)) { state.alertedTimers.add(`${ends}:10`); beep(740, 150); }
-      if (rem === 0 && !state.alertedTimers.has(`${ends}:0`)) { state.alertedTimers.add(`${ends}:0`); beep(1046, 300); }
+      if (box) {
+        box.classList.toggle("ready", rem <= 0);
+        box.classList.toggle("urgent", rem > 0 && rem <= 10);
+        const statusEl = box.querySelector("[data-timer-status]");
+        if (statusEl && rem <= 0) {
+          statusEl.textContent = box.dataset.nextStage
+            ? `休息時間已達標 — 可以開始 ${box.dataset.nextStage}！`
+            : "休息時間已達標 — 可開始下一段測試";
+        }
+      }
+      const card = el.closest(".bike-card");
+      if (card) {
+        card.classList.toggle("rest-done", rem <= 0);
+        card.classList.toggle("resting-urgent", rem > 0 && rem <= 10);
+        const readyBtn = card.querySelector("[data-ready-btn]");
+        if (readyBtn && rem <= 0 && readyBtn.dataset.wasWaiting === "1") {
+          readyBtn.dataset.wasWaiting = "0";
+          readyBtn.className = "btn btn-success btn-lg btn-ready-pulse";
+          const stName = readyBtn.dataset.stageName || "下一段";
+          const restMin = Number(readyBtn.dataset.restMin || 0);
+          readyBtn.textContent = restMin > 0
+            ? `完成「${stName}」及開始休息 (${restMin} 分鐘倒數)`
+            : `完成「${stName}」並輸入最後成績`;
+        }
+      }
+    } else if (el.closest(".timer-nav-pill")) {
+      const pill = el.closest(".timer-nav-pill");
+      el.textContent = rem <= 0 ? "可開波 ✓" : `休 ${formatSeconds(rem)}`;
+      pill.classList.toggle("is-ready", rem <= 0);
+      pill.classList.toggle("is-urgent", rem > 0 && rem <= 10);
+      pill.classList.toggle("is-resting", rem > 10);
     } else {
-      el.textContent = rem <= 0 ? "休息完" : `休 ${formatSeconds(rem)}`;
+      el.textContent = rem <= 0 ? "休息完 ✓" : `休 ${formatSeconds(rem)}`;
     }
   });
-}, 1000);
+
+  syncWakeLock();
+}, 500);
 
 // 6-second live sync with Google Sheets (pauses in background or during active writes/typing)
 setInterval(async () => {
@@ -2232,9 +2591,13 @@ document.getElementById("logout-btn").onclick = logout;
 document.getElementById("modal-close").onclick = closeModal;
 document.getElementById("modal-backdrop").onclick = (e) => { if (e.target.id === "modal-backdrop") closeModal(); };
 document.getElementById("sound-toggle-btn").onclick = (e) => {
+  unlockAudio();
   state.soundEnabled = !state.soundEnabled;
   e.currentTarget.textContent = state.soundEnabled ? "🔔" : "🔕";
+  if (state.soundEnabled) beep(880, 120);
 };
+document.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
+document.addEventListener("visibilitychange", syncWakeLock);
 document.getElementById("session-select").onchange = async (e) => {
   state.currentSessionId = Number(e.target.value);
   localStorage.setItem("wb_ghp_session_id", String(state.currentSessionId));

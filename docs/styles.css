@@ -190,6 +190,7 @@ body {
 .btn-primary:hover { background: var(--primary-hover); }
 .btn-success { background: var(--success); color: #fff; }
 .btn-warn { background: #d97706; color: #fff; }
+.btn-outline-warn { background: #fffbeb; color: #b45309; border: 1.5px solid #f59e0b; }
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-outline { background: #fff; color: var(--text); border: 1.5px solid var(--border); }
 .topbar .btn-outline { background: transparent; color: #fff; border-color: rgba(255,255,255,0.4); }
@@ -241,7 +242,7 @@ tr:hover td { background: #f8fafc; }
 /* Station D Bike Cards */
 .bike-card {
   background: #fff; border: 2px solid #cbd5e1; border-radius: 16px; overflow: hidden;
-  display: flex; flex-direction: column; box-shadow: var(--shadow);
+  display: flex; flex-direction: column; box-shadow: var(--shadow); scroll-margin-top: 108px;
 }
 .bike-card.active { border-color: #0284c7; }
 .bike-card.resting-urgent { border-color: #d97706; }
@@ -280,6 +281,47 @@ tr:hover td { background: #f8fafc; }
 .timer-box.ready { background: #dcfce7; border-color: #16a34a; }
 .timer-clock { font-size: 36px; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
+
+/* Sticky Multi-Athlete Countdown Bar & Next-Stage Prep Box */
+.sticky-timer-bar {
+  position: sticky; top: 44px; z-index: 15;
+  background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(8px);
+  border: 1.5px solid #cbd5e1; border-radius: 12px;
+  padding: 8px 10px; margin-bottom: 12px;
+  display: flex; align-items: center; gap: 8px;
+  box-shadow: 0 4px 12px rgba(15, 42, 92, 0.1);
+}
+.timer-nav-strip {
+  display: flex; flex: 1 1 auto; gap: 6px; overflow-x: auto;
+  scrollbar-width: none; -ms-overflow-style: none;
+}
+.timer-nav-strip::-webkit-scrollbar { display: none; }
+.timer-nav-pill {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 10px; border-radius: 999px;
+  border: 1.5px solid #bae6fd; background: #f0f9ff; color: #0f172a;
+  font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.timer-nav-pill.is-resting { border-color: #fcd34d; background: #fffbeb; color: #92400e; }
+.timer-nav-pill.is-urgent { border-color: #dc2626; background: #fef2f2; color: #b91c1c; animation: pulse 1s infinite; }
+.timer-nav-pill.is-ready { border-color: #16a34a; background: #dcfce7; color: #15803d; animation: readyPulse 1.4s infinite; }
+.wakelock-btn { flex: 0 0 auto; white-space: nowrap; }
+
+.next-prep-box {
+  background: #f0f9ff; border: 1.5px solid #7dd3fc; border-radius: 12px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 4px;
+}
+.next-prep-title { font-size: 12px; font-weight: 800; color: #0369a1; }
+.next-prep-setting { font-size: 20px; font-weight: 900; color: #0f2a5c; }
+.next-prep-cue { font-size: 12px; color: #475569; }
+
+.btn-ready-pulse { animation: readyPulse 1.4s infinite; box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.45); }
+@keyframes readyPulse {
+  0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.45); }
+  70% { box-shadow: 0 0 0 8px rgba(22, 163, 74, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0); }
+}
+.bike-card.card-flash { box-shadow: 0 0 0 4px rgba(2, 132, 199, 0.45); border-color: #0284c7; transition: box-shadow 0.25s ease; }
 
 .metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 
@@ -386,6 +428,8 @@ tr:hover td { background: #f8fafc; }
   .role-tag { display: none; }
   .main-content { padding: 10px; }
   .tab-btn { padding: 10px 11px; font-size: 13px; }
+  .sticky-timer-bar { top: 41px; padding: 6px 8px; }
+  .next-prep-setting { font-size: 18px; }
   .card { padding: 12px; }
   .pipeline { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
   .pipe-card { padding: 6px 2px; border-radius: 10px; text-align: center; border-width: 1.5px; min-width: 0; }
