@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#0f2447" stroke="#60a5fa" stroke-width="4" />
+  <path d="M 88 33 A 30 30 0 1 0 88 71" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" />
+  <polygon points="68,26 48,54 62,54 55,78 78,48 64,48" fill="#ffffff" />
+  <text x="64" y="109" text-anchor="middle" fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-weight="900" font-size="21" letter-spacing="1.2">WB</text>
+</svg>
