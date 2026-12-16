@@ -51,6 +51,14 @@ body {
 .brand-sub { font-weight: 700; font-size: 13px; letter-spacing: 0.08em; color: #7cc4fa; }
 .kt-mbrand .brand-main { color: #0b1a36; }
 .kt-mbrand .brand-sub { color: #2563eb; }
+.login-hero-title { margin: 0 0 18px; }
+.lht-main { font-size: 38px; font-weight: 800; letter-spacing: 0.03em; color: #ffffff; line-height: 1.08; }
+.lht-bar { width: 68px; height: 4px; border-radius: 999px; background: #fbbf24; margin: 12px 0; }
+.lht-sub { font-size: 19px; font-weight: 700; letter-spacing: 0.16em; color: #7cc4fa; }
+.login-hero-title.is-mobile { margin: 0; }
+.login-hero-title.is-mobile .lht-main { font-size: 18px; color: #0b1a36; }
+.login-hero-title.is-mobile .lht-bar { width: 36px; height: 3px; margin: 4px 0; }
+.login-hero-title.is-mobile .lht-sub { font-size: 11px; color: #2563eb; letter-spacing: 0.12em; }
 .kt-mark {
   width: 42px; height: 42px; border-radius: 10px;
   background: #fff; color: #0f2a5c; font-weight: 900; font-size: 18px;
